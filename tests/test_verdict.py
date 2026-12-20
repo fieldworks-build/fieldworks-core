@@ -80,9 +80,12 @@ def test_summary_without_points():
     assert v["points"] == [] and v["overview"] == "Quiet."
 
 
-def test_unknown_status_is_kept_verbatim():
-    v = verdict.parse("SUMMARY:\nStatus: Degraded\nOverview: Hmm.\n")
-    assert v["status"] == "Degraded"
+@pytest.mark.parametrize("status", ["Degraded", "Normality", "Unknown"])
+def test_unknown_status_is_not_a_verdict(status):
+    """1.7.0 kept an unknown status verbatim (test_unknown_status_is_kept_verbatim);
+    #53 makes status always one of STATUSES, so the block is not a verdict,
+    like one missing its status: unknown, never Normal (spec Part III)."""
+    assert verdict.parse(f"SUMMARY:\nStatus: {status}\nOverview: Hmm.\n") is None
 
 
 @pytest.mark.parametrize(
@@ -265,3 +268,80 @@ def test_final_is_unchanged_at_every_cut(block):
         v = verdict.parse(cut, final=True)
         got.append(v and (v["status"], v["points"]))
     assert got == FINAL_AT_CUTS[block]
+
+
+# ── Status qualifiers and nested bullets (#53) ────────────────────────────────
+# A model wrote its whole answer inside FINDINGS (waterworks-ai session 217):
+# a qualified status and nested sub-bullets, all accepted as the verdict.
+
+WHOLE_ANSWER = (
+    "FINDINGS:\n"
+    "Status: Normal (recovered from an earlier fault episode)\n"
+    "Confidence: 0.8\n"
+    "Key observations:\n"
+    "- **Current readings, all good quality:**\n"
+    "  - Flow is 258.36 L/min, inside the normal band.\n"
+    "  - Power is 43.12 kW.\n"
+    "- **Earlier episode (about 17:19 to 18:00 UTC):**\n"
+    "  - Flow fell to about 126 L/min.\n"
+    "\n"
+    "Recommended follow-up: watch the Running tag."
+)
+
+
+@pytest.mark.parametrize(
+    "raw, status, note",
+    [
+        ("Normal", "Normal", None),
+        (
+            "Normal (recovered from an earlier fault episode)",
+            "Normal",
+            "recovered from an earlier fault episode",
+        ),
+        ("Fault Detected — pump tripped", "Fault Detected", "pump tripped"),
+        ("**Anomaly Detected**: vibration", "Anomaly Detected", "vibration"),
+        ("anomaly detected.", "Anomaly Detected", None),
+    ],
+)
+def test_status_with_a_qualifier_keeps_the_status_and_the_note(raw, status, note):
+    v = verdict.parse(f"FINDINGS:\nStatus: {raw}\nConfidence: 0.5\n")
+    assert (v["status"], v["status_note"]) == (status, note)
+
+
+def test_an_unknown_status_falls_back_to_an_earlier_block():
+    good = "FINDINGS:\nStatus: Normal\nConfidence: 0.9\nKey observations:\n- ok\n\n"
+    bad = "FINDINGS:\nStatus: Mostly fine\nConfidence: 0.9\n"
+    v = verdict.parse(good + "Then later:\n" + bad)
+    assert v["status"] == "Normal" and v["points"] == ["ok"]
+
+
+def test_nested_bullets_stay_in_the_block_but_are_not_points():
+    v = verdict.parse(WHOLE_ANSWER)
+    assert v["status"] == "Normal"
+    assert v["points"] == [
+        "**Current readings, all good quality:**",
+        "**Earlier episode (about 17:19 to 18:00 UTC):**",
+    ]
+    assert v["block"].endswith("  - Flow fell to about 126 L/min.")
+
+
+def test_wrapped_bullet_text_is_not_a_point():
+    v = verdict.parse(
+        "FINDINGS:\nStatus: Normal\nConfidence: 0.9\nKey observations:\n"
+        "- Flow is steady at about 300 L/min,\n"
+        "  well inside the normal band.\n"
+        "- Power tracks flow.\n"
+    )
+    assert v["points"] == [
+        "Flow is steady at about 300 L/min, well inside the normal band.",
+        "Power tracks flow.",
+    ]
+
+
+@pytest.mark.parametrize(
+    "instruction", [verdict.FINDINGS_INSTRUCTION, verdict.SUMMARY_INSTRUCTION]
+)
+def test_instructions_ask_for_a_short_closing_block(instruction):
+    assert "Status is exactly one of the three values" in instruction
+    assert "one-line bullets" in instruction
+    assert "no sub-bullets" in instruction
