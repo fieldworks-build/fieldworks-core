@@ -174,3 +174,94 @@ def test_enterprise_prompt_uses_the_shared_summary_template():
         {"enterprise": {"name": "E"}, "regions": []}
     )
     assert verdict.SUMMARY_BLOCK in build_enterprise_system(config)
+
+
+# ── Streaming: chunk boundaries (#52) ─────────────────────────────────────────
+# A chunk that ends at a newline used to look like a blank line, closing the
+# block before its list arrived. Mid-stream, only complete lines after a block
+# can close it; final=True is unchanged.
+
+STREAM_FINDINGS = (
+    "FINDINGS:\n"
+    "Status: Anomaly Detected\n"
+    "Confidence: 0.7\n"
+    "\n"
+    "Key observations:\n"
+    "- Vibration elevated\n"
+    "- Flow steady\n"
+)
+STREAM_SUMMARY = (
+    "SUMMARY:\n"
+    "Status: Fault Detected\n"
+    "Overview: Pump starving.\n"
+    "Key points:\n"
+    "- Flow near zero\n"
+    "- Pressure dropping\n"
+)
+
+
+def _cuts(block: str) -> list[str]:
+    """The block cut after each of its lines, plus once mid-bullet."""
+    cuts = [block[: i + 1] for i, ch in enumerate(block) if ch == "\n"]
+    first_bullet = block.index("- ") + 6
+    return cuts + [block[:first_bullet]]
+
+
+@pytest.mark.parametrize("block", [STREAM_FINDINGS, STREAM_SUMMARY])
+def test_stream_cut_never_closes_a_block(block):
+    for cut in _cuts(block):
+        assert verdict.parse(cut, final=False) is None, repr(cut)
+
+
+@pytest.mark.parametrize(
+    "block, points",
+    [
+        (STREAM_FINDINGS, ["Vibration elevated", "Flow steady"]),
+        (STREAM_SUMMARY, ["Flow near zero", "Pressure dropping"]),
+    ],
+)
+def test_stream_reports_the_block_once_a_line_closes_it(block, points):
+    v = verdict.parse(block + "\nM", final=False)
+    assert v is not None and v["points"] == points
+
+
+def test_stream_overview_only_summary_waits_for_the_line_after_the_blank():
+    """With no list yet, the blank line might be the one allowed before
+    "Key points:", so only the complete line after it decides."""
+    head = "SUMMARY:\nStatus: Normal\nOverview: Quiet.\n\n"
+    assert verdict.parse(head, final=False) is None
+    assert verdict.parse(head + "Key po", final=False) is None
+    v = verdict.parse(head + "Rest of the answer.\n", final=False)
+    assert v is not None and v["overview"] == "Quiet." and v["points"] == []
+
+
+# What 1.7.0 returned with final=True at each newline cut, written out.
+FINAL_AT_CUTS = {
+    STREAM_FINDINGS: [
+        None,
+        None,
+        ("Anomaly Detected", []),
+        ("Anomaly Detected", []),
+        ("Anomaly Detected", []),
+        ("Anomaly Detected", ["Vibration elevated"]),
+        ("Anomaly Detected", ["Vibration elevated", "Flow steady"]),
+    ],
+    STREAM_SUMMARY: [
+        None,
+        None,
+        ("Fault Detected", []),
+        ("Fault Detected", []),
+        ("Fault Detected", ["Flow near zero"]),
+        ("Fault Detected", ["Flow near zero", "Pressure dropping"]),
+    ],
+}
+
+
+@pytest.mark.parametrize("block", [STREAM_FINDINGS, STREAM_SUMMARY])
+def test_final_is_unchanged_at_every_cut(block):
+    cuts = [block[: i + 1] for i, ch in enumerate(block) if ch == "\n"]
+    got = []
+    for cut in cuts:
+        v = verdict.parse(cut, final=True)
+        got.append(v and (v["status"], v["points"]))
+    assert got == FINAL_AT_CUTS[block]
