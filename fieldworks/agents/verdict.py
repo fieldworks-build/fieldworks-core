@@ -114,10 +114,12 @@ def parse(text: str, final: bool = True) -> Verdict | None:
     """The last complete FINDINGS or SUMMARY block in `text`, or None.
 
     While a response is still streaming (final=False) a block only counts
-    once a blank line follows it, so a half-written bullet list isn't
-    reported; at the end of the response (final=True) the end of the text
-    closes it too. The returned "block" is the exact substring parsed, so a
-    reader holding the same text can show the rest without it.
+    once a complete line after it closes it (a blank line, or a line that is
+    neither a field nor a bullet), so a half-written bullet list isn't
+    reported; the end of the streamed text never closes a block. At the end
+    of the response (final=True) the end of the text closes it too. The
+    returned "block" is the exact substring parsed, so a reader holding the
+    same text can show the rest without it.
     """
     text = text.replace("\r\n", "\n")
     for header in reversed(list(_HEADER.finditer(text))):
@@ -130,6 +132,10 @@ def parse(text: str, final: bool = True) -> Verdict | None:
 def _parse_block(text: str, header: re.Match, final: bool) -> Verdict | None:
     kind = header.group(1).lower()
     lines = text[header.end() :].split("\n")[1:]
+    if not final:
+        # Mid-stream the last line is still being written (empty when a
+        # chunk ends at a newline): only complete lines can close a block.
+        lines = lines[:-1]
     fields: dict[str, str] = {}
     points: list[str] = []
     in_points = False
@@ -138,8 +144,11 @@ def _parse_block(text: str, header: re.Match, final: bool) -> Verdict | None:
     for i, line in enumerate(lines):
         if not line.strip():
             # One blank line may sit between the fields and the bullet list.
+            before_list = not points and not in_points
+            if before_list and i + 1 == len(lines) and not final:
+                break  # the line that decides hasn't arrived yet
             nxt = lines[i + 1] if i + 1 < len(lines) else ""
-            if not points and not in_points and _POINTS.match(nxt):
+            if before_list and _POINTS.match(nxt):
                 consumed = i + 1
                 continue
             closed = True

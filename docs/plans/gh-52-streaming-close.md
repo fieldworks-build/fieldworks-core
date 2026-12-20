@@ -1,6 +1,6 @@
 # Plan: A streamed block closes only on text that proves it closed
 
-Issue: #52 · Status: accepted · Accepted: 2026-12-20
+Issue: #52 · Status: done · Accepted: 2026-12-20
 
 ## Intent
 `parse(text, final=False)` reports a FINDINGS or SUMMARY block before its bullet list has streamed. After the fix, a block counts mid-stream only once a complete line after it closes it, and the end of the streamed text never closes a block. `final=True` results don't change.
@@ -49,3 +49,6 @@ The cause: `text[header.end():].split("\n")` ends with the line still being writ
 - `scripts/verify.sh` ends with `VERIFY OK`.
 
 ## Changes during build
+- Added `test_stream_overview_only_summary_waits_for_the_line_after_the_blank`, committed with the failing tests: a SUMMARY with no list closes mid-stream only once the complete line after its blank line arrives, because that blank might be the one allowed before `Key points:`. The plan's Risks line about this case assumed `Rest` was a complete line.
+- `test_stream_reports_the_block_once_a_line_closes_it` and `test_final_is_unchanged_at_every_cut` passed before the fix, as guards. Only the cut tests and the overview-only test failed first.
+- Status `done`. `scripts/verify.sh`: 330 passed, `VERIFY OK`.
