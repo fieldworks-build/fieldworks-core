@@ -111,6 +111,21 @@ def test_format_plant_summary_from_verdict():
     )
 
 
+def test_format_plant_summary_keeps_the_status_note():
+    """#53 moved a qualifier out of status; the orchestrator still sees it."""
+    verdict = {
+        "status": "Normal",
+        "status_note": "recovered from an earlier fault episode",
+        "overview": "Flow back in band.",
+        "confidence": None,
+        "points": [],
+    }
+    assert format_plant_summary("east", verdict, "ignored") == (
+        "[east] Status: Normal (recovered from an earlier fault episode)\n"
+        "Overview: Flow back in band."
+    )
+
+
 def test_format_plant_summary_without_verdict_truncates_text():
     assert format_plant_summary("east", None, "  hello  ") == "[east] hello"
     assert (

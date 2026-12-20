@@ -105,8 +105,9 @@ Verdict blocks (spec Part III). Specialist prompts end with the FINDINGS instruc
 from fieldworks.agents.verdict import parse, most_severe_status
 
 v = parse(response_text)              # last complete FINDINGS/SUMMARY block, or None
-v["status"], v["confidence"], v["points"]
-parse(text_so_far, final=False)       # while streaming: only once the block has closed
+v["status"], v["status_note"]         # always one of STATUSES; a qualifier after it, or None
+v["confidence"], v["points"]          # points: top-level bullets only
+parse(text_so_far, final=False)       # while streaming: only once a complete line closes the block
 most_severe_status(["Normal", "Fault Detected"])   # unknown statuses rank ≥ "Anomaly Detected"
 ```
 

@@ -1,6 +1,6 @@
 # Plan: Status is always one of three, and points are top-level bullets only
 
-Issue: #53 · Status: accepted · Accepted: 2026-12-20
+Issue: #53 · Status: done · Accepted: 2026-12-20
 
 ## Intent
 `parse()` accepted a FINDINGS block that held a model's whole answer: a free-text status ("Normal (recovered from an earlier fault episode)") and about 20 points made from flattened sub-bullets. After the fix, `status` is always one of `STATUSES`, with any qualifier kept in `status_note`, and `points` holds top-level bullets only. The templates' instructions also tell the model the block is a short closing summary.
@@ -67,3 +67,8 @@ The session-217 block (issue body) parses to:
 - `pyproject.toml` reads 1.8.0.
 
 ## Changes during build
+- Wrapped text indented under a bullet joins that bullet's point, instead of being left out. It still never becomes a point of its own, which is what `test_wrapped_bullet_text_is_not_a_point` asserts. Text under a nested sub-bullet stays with the sub-bullet: in `block`, not in a point.
+- The FINDINGS rules sit before the block, not after it. `test_specialist_prompt_ends_with_the_findings_instruction` (1.7.0, unedited) requires the specialist prompt to end with `FINDINGS_BLOCK` itself. Each rule is on its own line, so the instruction test's phrases don't break across lines.
+- Not in the plan: `fieldworks/agents/enterprise.py`'s `format_plant_summary` appends `status_note` to the status line, with a new test in `tests/test_agents_enterprise.py`. In 1.7.0 the qualifier reached the enterprise orchestrator inside the verbatim status; without this, #53 would drop it from cross-plant answers.
+- The README verdict example shows `status_note` and the top-level-points rule. `pyproject.toml` is at 1.8.0.
+- `scripts/verify.sh`: 343 passed, `VERIFY OK`. The tests in `tests/test_verdict.py` are unchanged since `f3a1b8a`.
