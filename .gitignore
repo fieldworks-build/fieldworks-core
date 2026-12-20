@@ -12,3 +12,6 @@ build/
 *.db-wal
 *.db-shm
 uv.lock
+
+# Claude Code session state (test lock)
+.claude/state/

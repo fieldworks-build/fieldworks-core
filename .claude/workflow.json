@@ -1,0 +1,5 @@
+{
+  "protected": [],
+  "tests": ["tests/*"],
+  "format": { "py": ".venv/bin/black -q" }
+}
