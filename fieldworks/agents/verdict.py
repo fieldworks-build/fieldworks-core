@@ -36,6 +36,11 @@ Key points:
 - [bullet points — omit the list entirely if there is nothing notable]"""
 
 FINDINGS_INSTRUCTION = f"""── Output format ──────────────────────────────────────────────────────────────
+Write your analysis first. The block below is a short closing summary, not
+the analysis:
+Status is exactly one of the three values, with nothing after it.
+Key observations are 3–5 one-line bullets, with no sub-bullets.
+
 End your response with this block exactly:
 {FINDINGS_BLOCK}"""
 
@@ -44,10 +49,12 @@ START every status overview with this block, before any detailed breakdown —
 the findings are already in front of you, so lead with the conclusion:
 {SUMMARY_BLOCK}
 
-Status is the single most severe status among everything covered. Detailed
-reasoning, tables and recommendations belong after this block, never before
-it — it must not be pushed to the end, where a response length limit could
-cut it off.
+Status is exactly one of the three values, with nothing after it: the single
+most severe status among everything covered.
+Key points are 3–5 one-line bullets, with no sub-bullets.
+Detailed reasoning, tables and recommendations belong after this block, never
+before it or inside it — it must not be pushed to the end, where a response
+length limit could cut it off.
 
 Omit this block for a conversational follow-up that is not a fresh status
 overview."""
@@ -56,11 +63,17 @@ overview."""
 class Verdict(TypedDict):
     kind: Literal["findings", "summary"]
     status: str
-    """Canonical spelling when it matches one of STATUSES; otherwise the
-    model's text, verbatim — which is_known_status() reports as unknown."""
+    """Always one of STATUSES, in its canonical spelling. A block whose status
+    is anything else is not a verdict (#53)."""
+    status_note: str | None
+    """A qualifier the model wrote after the status ("Normal (recovered from
+    an earlier fault episode)" → "recovered from an earlier fault episode"),
+    or None."""
     confidence: float | None
     overview: str | None
     points: list[str]
+    """Top-level bullets only. Wrapped text indented under a bullet joins it;
+    a nested sub-bullet stays in `block` but is not a point."""
     block: str
     """The exact substring parsed, so a reader holding the same text can
     show the rest without repeating the block."""
@@ -102,22 +115,35 @@ _POINTS = re.compile(_label(r"Key (?:points|observations)") + r"$", re.I | re.M)
 _BULLET = re.compile(r"^[ \t]*[-*•][ \t]+(.+)$")
 
 
-def _status(raw: str) -> str:
-    cleaned = raw.strip().strip("*").strip().rstrip(".").strip()
-    for status in STATUSES:
-        if cleaned.lower() == status.lower():
-            return status
-    return cleaned
+_STATUS_VALUE = re.compile(
+    r"(" + "|".join(re.escape(s) for s in STATUSES) + r")\b(.*)", re.I | re.S
+)
+_NOTE_EDGES = " \t.,;:—–-()[]"
+
+
+def _status(raw: str) -> tuple[str, str | None] | None:
+    """(canonical status, qualifier or None), or None for an unknown status.
+
+    The status is the value's leading word(s), case-insensitive and ignoring
+    markdown bold; whatever follows it is a qualifier, not part of it."""
+    m = _STATUS_VALUE.fullmatch(raw.replace("**", "").strip())
+    if not m:
+        return None
+    canonical = next(s for s in STATUSES if s.lower() == m.group(1).lower())
+    note = m.group(2).strip(_NOTE_EDGES)
+    return canonical, note or None
 
 
 def parse(text: str, final: bool = True) -> Verdict | None:
     """The last complete FINDINGS or SUMMARY block in `text`, or None.
 
     While a response is still streaming (final=False) a block only counts
-    once a blank line follows it, so a half-written bullet list isn't
-    reported; at the end of the response (final=True) the end of the text
-    closes it too. The returned "block" is the exact substring parsed, so a
-    reader holding the same text can show the rest without it.
+    once a complete line after it closes it (a blank line, or a line that is
+    neither a field nor a bullet), so a half-written bullet list isn't
+    reported; the end of the streamed text never closes a block. At the end
+    of the response (final=True) the end of the text closes it too. The
+    returned "block" is the exact substring parsed, so a reader holding the
+    same text can show the rest without it.
     """
     text = text.replace("\r\n", "\n")
     for header in reversed(list(_HEADER.finditer(text))):
@@ -130,26 +156,47 @@ def parse(text: str, final: bool = True) -> Verdict | None:
 def _parse_block(text: str, header: re.Match, final: bool) -> Verdict | None:
     kind = header.group(1).lower()
     lines = text[header.end() :].split("\n")[1:]
+    if not final:
+        # Mid-stream the last line is still being written (empty when a
+        # chunk ends at a newline): only complete lines can close a block.
+        lines = lines[:-1]
     fields: dict[str, str] = {}
     points: list[str] = []
     in_points = False
+    list_indent: int | None = None  # the first bullet's indent
+    in_nested = False  # the last list line was a nested sub-bullet
     consumed = 0  # lines belonging to the block
     closed = False
     for i, line in enumerate(lines):
         if not line.strip():
             # One blank line may sit between the fields and the bullet list.
+            before_list = not points and not in_points
+            if before_list and i + 1 == len(lines) and not final:
+                break  # the line that decides hasn't arrived yet
             nxt = lines[i + 1] if i + 1 < len(lines) else ""
-            if not points and not in_points and _POINTS.match(nxt):
+            if before_list and _POINTS.match(nxt):
                 consumed = i + 1
                 continue
             closed = True
             break
         if in_points:
             bullet = _BULLET.match(line)
-            if not bullet:
+            indent = len(line) - len(line.lstrip(" \t"))
+            if points and indent > list_indent:
+                # Indented under a bullet: a nested sub-bullet stays in the
+                # block but isn't a point; wrapped text joins its bullet.
+                if bullet:
+                    in_nested = True
+                elif not in_nested:
+                    points[-1] += " " + line.strip()
+            elif bullet:
+                if list_indent is None:
+                    list_indent = indent
+                in_nested = False
+                points.append(bullet.group(1).strip())
+            else:
                 closed = True
                 break
-            points.append(bullet.group(1).strip())
         elif m := _STATUS.match(line):
             fields["status"] = m.group(1)
         elif m := _CONFIDENCE.match(line):
@@ -165,6 +212,9 @@ def _parse_block(text: str, header: re.Match, final: bool) -> Verdict | None:
 
     if "status" not in fields or not (closed or final):
         return None
+    status = _status(fields["status"])
+    if status is None:
+        return None
     if kind == "findings" and "confidence" not in fields:
         return None
     if kind == "summary" and "overview" not in fields:
@@ -175,7 +225,8 @@ def _parse_block(text: str, header: re.Match, final: bool) -> Verdict | None:
     end = min(end, len(text))
     return {
         "kind": kind,
-        "status": _status(fields["status"]),
+        "status": status[0],
+        "status_note": status[1],
         "confidence": float(fields["confidence"]) if "confidence" in fields else None,
         "overview": fields.get("overview"),
         "points": points,

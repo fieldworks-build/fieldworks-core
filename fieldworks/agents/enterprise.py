@@ -148,13 +148,16 @@ def format_plant_summary(
     """A diagnose_plant answer, as the orchestrator sees it.
 
     Uses the plant's parsed SUMMARY/FINDINGS verdict when it sent one
-    (keys: status, overview, confidence, points); otherwise the plant's
+    (keys: status, status_note, overview, confidence, points); otherwise the plant's
     raw text, truncated, for conversational replies without a block.
     """
     if verdict is None:
         body = text.strip()[:max_chars] or "(empty response)"
         return f"[{site_id}] {body}"
-    lines = [f"Status: {verdict['status']}"]
+    status = verdict["status"]
+    if verdict.get("status_note"):
+        status += f" ({verdict['status_note']})"
+    lines = [f"Status: {status}"]
     if verdict.get("overview"):
         lines.append(f"Overview: {verdict['overview']}")
     if verdict.get("confidence") is not None:
