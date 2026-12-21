@@ -13,7 +13,7 @@ The Fieldworks framework's Python package (`fieldworks-core` on PyPI, imported a
 
 **Contract changes cross repos.** The spec states a contract, core or the adapters implement it, and fieldworks-examples and waterworks-ai consume it. Open an issue in each repo the change reaches and link them; each repo's plan covers its own part.
 
-Hooks in `.claude/hooks/` read `.claude/workflow.json`: black runs on every edited `.py`, and `tests/` can't be edited while `.claude/state/tests-locked` exists.
+The skills and hooks come from the `dev-workflow` plugin, which `.claude/settings.json` enables. Install it once per machine: `claude plugin marketplace add smslavin/dev-workflow`, then `claude plugin install dev-workflow@dev-workflow`. Its hooks read `.claude/workflow.json`: black runs on every edited `.py`, and `tests/` can't be edited while `.claude/state/tests-locked` exists.
 
 ## Boundaries: don't relitigate
 
