@@ -1,6 +1,6 @@
 # Plan: Let follow-up turns answer without a verdict block
 
-Issue: #51 · Status: accepted · Accepted: 2026-12-25
+Issue: #51 · Status: done · Accepted: 2026-12-25
 
 ## Intent
 A conversational follow-up gets a full re-diagnosis because the prompts ask for a verdict
@@ -31,7 +31,7 @@ the spec.
 - `pyproject.toml`: 1.9.0.
 
 ## Other repos
-Both issues below are drafts, not filed yet.
+Filed 2026-12-25 as fieldworks-spec#30 and waterworks-ai#120.
 - **fieldworks-spec**, "Say when a follow-up turn carries a verdict block": Part III, Verdict
   Blocks. Add the two decisions above, limit "A missing verdict" to diagnosis turns, and
   release as a minor version. Merges before the core PR.
@@ -72,3 +72,6 @@ Both issues below are drafts, not filed yet.
   the new status.
 
 ## Changes during build
+- Added a live check before release, so wording problems don't need a second release: waterworks-ai's single-agent prompt, `claude-sonnet-5-5`, a simulated `mqtt__scan`, an earlier "Anomaly Detected" diagnosis, 4 runs per case. With the instruction, 20 of 20 runs were right: no block for an unchanged status or a general question; a block for recovered, worse, and "run a new diagnosis".
+- The same check without the instruction didn't reproduce the reported re-diagnosis: this model already skips the block on simple follow-ups. It also skipped the block in 7 of 8 runs where the status had changed, which leaves the host's status out of date. The instruction fixes that case.
+- The end-to-end check in waterworks-ai (last Proof item) belongs to waterworks-ai#120, which needs 1.9.0 on PyPI.

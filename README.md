@@ -111,6 +111,8 @@ parse(text_so_far, final=False)       # while streaming: only once a complete li
 most_severe_status(["Normal", "Fault Detected"])   # unknown statuses rank ≥ "Anomaly Detected"
 ```
 
+On an operator's follow-up question, add `FOLLOW_UP_INSTRUCTION` after the rest of the system prompt: the agent answers the question and writes a block only if the status changed or a new diagnosis was asked for. `parse()` then returns `None` on most follow-ups, which means the last reported status stands, not that a verdict is missing. Send it as its own system block after a cached one, so the cached prefix still matches. Don't add it for a Specialist you dispatch to diagnose.
+
 ### Air-gapped deployment
 
 `KnowledgeClient` hits the network on first use for two things: DuckDB's

@@ -60,6 +60,24 @@ Omit this block for a conversational follow-up that is not a fresh status
 overview."""
 
 
+FOLLOW_UP_INSTRUCTION = """── Follow-up turn ─────────────────────────────────────────────────────────────
+The operator is asking a follow-up question. Answer that question directly and
+briefly, checking current readings when it depends on them. Do not repeat the
+earlier diagnosis.
+
+End or open this answer with a FINDINGS or SUMMARY block only if:
+- what you find changes the status last reported in this conversation, better
+  or worse, or
+- the operator asks for a new diagnosis or overview.
+Otherwise write no block. This takes precedence over any instruction above that
+asks for a block on every response."""
+"""For a follow-up turn in a conversation that already has a diagnosis (spec
+Part III, Follow-up turns). The host adds it after the rest of its system
+prompt on those turns only, never for a Specialist dispatched to diagnose. A
+turn may then carry no block: parse() returns None, and the last reported
+status stands."""
+
+
 class Verdict(TypedDict):
     kind: Literal["findings", "summary"]
     status: str
