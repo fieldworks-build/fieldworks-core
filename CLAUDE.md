@@ -35,7 +35,7 @@ scripts/verify.sh          # black --check, bandit -ll on fieldworks/, pytest -m
 scripts/verify.sh --setup  # .venv with CI's extras: dev, memory, knowledge, adapters
 ```
 
-Healthy output ends with `VERIFY OK` (~323 passed in ~35s). Tests live in `tests/test_<module>.py`, fixtures in `tests/fixtures/`. `slow` tests download model weights and stay out of verify. If a test fails, fix the code, not the test; never skip or delete a failing test.
+Healthy output ends with `VERIFY OK` (~385 passed in ~35s). Tests live in `tests/test_<module>.py`, fixtures in `tests/fixtures/`. `slow` tests download model weights and stay out of verify. If a test fails, fix the code, not the test; never skip or delete a failing test.
 
 ## Releasing
 

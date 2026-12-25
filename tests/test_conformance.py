@@ -244,6 +244,36 @@ def test_vqt_timestamp_must_be_utc():
     assert _vqt_problems({**vqt, "timestamp": "2026-01-01T00:00:00.000Z"}) == []
 
 
+@pytest.mark.parametrize(
+    "quality, stale, problem",
+    [
+        ("uncertain", True, None),
+        ("bad", True, None),
+        ("good", False, None),
+        ("uncertain", False, None),
+        ("good", True, "stale is true with quality good"),
+        ("uncertain", "yes", "stale 'yes' is not a boolean"),
+        ("uncertain", None, "stale None is not a boolean"),
+    ],
+)
+def test_stale_is_checked_on_readings_and_scan_entries(quality, stale, problem):
+    from fieldworks.adapters.conformance import _entry_problems, _vqt_problems
+
+    vqt = {
+        "tag_id": "T",
+        "value": 1,
+        "quality": quality,
+        "timestamp": "2026-01-01T00:00:00.000Z",
+        "units": "",
+        "stale": stale,
+    }
+    entry = {"topic": "T", "quality": quality, "stale": stale}
+    assert _vqt_problems(vqt) == ([problem] if problem else [])
+    assert _entry_problems([{"topic": "no stale"}, entry]) == (
+        [f"entry 1: {problem}"] if problem else []
+    )
+
+
 @pytest.mark.anyio
 async def test_scan_needing_protocol_args_is_skipped_not_failed():
     """modbus-mcp's scan requires register_type/start_address/count; Part I

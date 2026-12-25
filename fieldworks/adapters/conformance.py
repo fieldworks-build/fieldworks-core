@@ -451,7 +451,18 @@ def _vqt_problems(vqt, tag_id: str | None = None) -> list[str]:
         problems.append(f"timestamp {vqt['timestamp']!r} is not ISO 8601 UTC")
     if "units" in vqt and not isinstance(vqt["units"], str):
         problems.append("units is not a string")
-    return problems
+    return problems + _stale_problems(vqt)
+
+
+def _stale_problems(reading: dict) -> list[str]:
+    """What's wrong with a reading's optional `stale` (Part I, Old values)."""
+    if "stale" not in reading:
+        return []
+    if not isinstance(reading["stale"], bool):
+        return [f"stale {reading['stale']!r} is not a boolean"]
+    if reading["stale"] and reading.get("quality") == "good":
+        return ["stale is true with quality good"]
+    return []
 
 
 def _descriptor_problems(desc) -> list[str]:
@@ -589,16 +600,32 @@ async def _check_scan(
     result = await session.call_tool(tool, args)
     payload = _payload(result)
     entries = payload.get("entries") if isinstance(payload, dict) else None
-    ok = not result.is_error and isinstance(entries, list) and len(entries) > 0
+    if result.is_error or not isinstance(entries, list) or not entries:
+        report.add(
+            CHECK_SCAN,
+            False,
+            f"{tool}: expected non-empty {{entries: [...]}}, got: {payload}",
+        )
+        return
+    problems = _entry_problems(entries)
     report.add(
         CHECK_SCAN,
-        ok,
+        not problems,
         (
             f"ok ({tool}: {len(entries)} entries)"
-            if ok
-            else f"{tool}: expected non-empty {{entries: [...]}}, got: {payload}"
+            if not problems
+            else f"{tool}: " + "; ".join(problems[:5])
         ),
     )
+
+
+def _entry_problems(entries: list) -> list[str]:
+    return [
+        f"entry {i}: {problem}"
+        for i, entry in enumerate(entries)
+        if isinstance(entry, dict)
+        for problem in _stale_problems(entry)
+    ]
 
 
 async def _check_tree(
