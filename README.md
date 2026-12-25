@@ -113,6 +113,22 @@ most_severe_status(["Normal", "Fault Detected"])   # unknown statuses rank ≥ "
 
 On an operator's follow-up question, add `FOLLOW_UP_INSTRUCTION` after the rest of the system prompt: the agent answers the question and writes a block only if the status changed or a new diagnosis was asked for. `parse()` then returns `None` on most follow-ups, which means the last reported status stands, not that a verdict is missing. Send it as its own system block after a cached one, so the cached prefix still matches. Don't add it for a Specialist you dispatch to diagnose.
 
+Old readings (spec Part III). Every Specialist prompt says that a reading marked `stale` is never current and never decides a status. Smaller models don't follow that reliably on their own, so add a note that names the signals with no live reading:
+
+```python
+from fieldworks.agents import LiveSignals
+
+signals = LiveSignals(topology)          # one per question, shared by its Specialists
+signals.see(tool_result)                 # every result a Specialist gets: dict or JSON text
+signals.specialist_note(area_id)         # put it right after the tool results
+signals.orchestrator_note()              # put it after the findings, in Cascade's input
+signals.silent_units()                   # unit IDs with no live reading at all
+```
+
+Both notes are `""` when there is nothing to say. If you ask a model for a missing FINDINGS block, include the Specialist's note there too: that call sees no readings. Pass results before you shorten them, since cut-off JSON is ignored.
+
+Results are matched to units by the tag IDs in `tag_bindings`, so those must be the IDs the adapter returns. A bound signal that no result mentions isn't in the note. The adapter must report `stale` (fieldworks-adapters 1.1.0 or later); without it, an `uncertain` reading counts as not live. If you write your own Historian prompt, add `STOPPED_DATA_INSTRUCTION` to it.
+
 ### Air-gapped deployment
 
 `KnowledgeClient` hits the network on first use for two things: DuckDB's
