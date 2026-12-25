@@ -345,3 +345,23 @@ def test_instructions_ask_for_a_short_closing_block(instruction):
     assert "Status is exactly one of the three values" in instruction
     assert "one-line bullets" in instruction
     assert "no sub-bullets" in instruction
+
+
+# ── Follow-up turns (#51) ─────────────────────────────────────────────────────
+
+
+def test_follow_up_instruction_names_both_cases_that_carry_a_block():
+    text = " ".join(verdict.FOLLOW_UP_INSTRUCTION.split())
+    assert "changes the status last reported" in text
+    assert "asks for a new diagnosis or overview" in text
+    assert "Otherwise write no block" in text
+    assert "takes precedence" in text
+
+
+def test_follow_up_instruction_is_exported_and_holds_no_block():
+    from fieldworks import agents
+
+    assert agents.FOLLOW_UP_INSTRUCTION is verdict.FOLLOW_UP_INSTRUCTION
+    assert verdict.parse(verdict.FOLLOW_UP_INSTRUCTION) is None
+    # No template to copy out by reflex.
+    assert "Status:" not in verdict.FOLLOW_UP_INSTRUCTION

@@ -18,6 +18,7 @@ from .enterprise import (
 from .verdict import (
     FINDINGS_BLOCK,
     FINDINGS_INSTRUCTION,
+    FOLLOW_UP_INSTRUCTION,
     STATUSES,
     SUMMARY_BLOCK,
     SUMMARY_INSTRUCTION,
@@ -53,6 +54,7 @@ __all__ = [
     "most_severe_status",
     "FINDINGS_BLOCK",
     "FINDINGS_INSTRUCTION",
+    "FOLLOW_UP_INSTRUCTION",
     "STATUSES",
     "SUMMARY_BLOCK",
     "SUMMARY_INSTRUCTION",
