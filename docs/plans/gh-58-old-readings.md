@@ -75,7 +75,7 @@ and give hosts the notes that made it work on small models in waterworks-ai#128.
 - **A fresh waterworks-ai install sees both rules.** They differ in one case: its
   text calls every `uncertain` `read_tag` result old, and core's calls one with `stale: false`
   live. The model runs include both rules together, and the waterworks-ai change follows soon after.
-- **Every host's Specialist prompt grows**, by about 550 tokens. It is static, so it stays cached.
+- **Every host's Specialist prompt grows**, by 468 tokens. It is static, so it stays cached.
 - **A bound signal that no result mentions isn't named in the note.** Core can't tell "silent"
   from "not asked for". The prompt rule still covers it.
 - **An ID that doesn't match its binding gives no note**, for example when a host rewrites tag
@@ -104,7 +104,7 @@ and give hosts the notes that made it work on small models in waterworks-ai#128.
 - `fieldworks test-adapter` passes against mqtt-mcp 1.1.0.
 
 ## Changes during build
-- The rule is about 550 tokens, not the 300 first estimated here (Risks is corrected).
+- The rule is 468 tokens (Haiku 4.5), not the 300 first estimated here (Risks is corrected).
 - **Model runs: 55 of 55 passed on the first wording.** Haiku 4.5 as the Specialist, 5 runs per
   case, with core's text and notes and no running-state hint. Healthy: Normal. Faulty: Fault
   Detected. Silent, with normal or fault values: Anomaly Detected at 0.3, and the first
