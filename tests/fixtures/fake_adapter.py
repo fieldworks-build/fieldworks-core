@@ -1,7 +1,7 @@
 """Minimal fake MCP stdio adapter for exercising fieldworks.adapters.conformance
 without a real Rust adapter binary or a live broker.
 
-Usage: python fake_adapter.py <conformant|broken|timeout|empty|malformed|disconnected|lost>
+Usage: python fake_adapter.py <conformant|broken|timeout|empty|malformed|novalues|disconnected|lost>
 
 conformant implements the nine-tool contract correctly. broken deliberately
 violates it in a few ways (missing tool, no tool annotations, wrong error
@@ -9,7 +9,8 @@ code, malformed get_server_info) so tests can assert the conformance suite
 actually catches regressions instead of always passing. empty carries no
 tags at all, like an empty test broker. malformed gets the known-tag data
 wrong: descriptors missing fields, a bad VQT, unordered history, an empty
-scan, a bare tree, and an out-of-range write that goes through.
+scan, a tree whose values lack their quality, and an out-of-range write that
+goes through. novalues has a tree without values, like modbus-mcp.
 
 Crawl modes: disconnected answers every tool with CONNECTION_ERROR, and
 lost does so from the third browse on.
@@ -26,6 +27,10 @@ from mcp.server.stdio import stdio_server
 MODE = sys.argv[1] if len(sys.argv) > 1 else "conformant"
 
 _EMPTY_SCHEMA = {"type": "object", "properties": {}}
+_TREE_SCHEMA = {
+    "type": "object",
+    "properties": {"include_values": {"type": "boolean"}},
+}
 
 _CONFORMANT_TOOLS = [
     "connect",
@@ -172,7 +177,9 @@ async def _list_tools(ctx, params) -> types.ListToolsResult:
             types.Tool(
                 name=name,
                 description=name,
-                inputSchema=_EMPTY_SCHEMA,
+                inputSchema=(
+                    _TREE_SCHEMA if name == "get_topic_tree" else _EMPTY_SCHEMA
+                ),
                 # broken declares none, like the adapters before
                 # fieldworks-adapters#15.
                 annotations=(
@@ -246,23 +253,38 @@ async def _call_tool(ctx, params: types.CallToolRequestParams) -> types.CallTool
             del info["capabilities"]  # trips the response-shape check
         return _result(info)
 
-    if name == "get_topic_tree" and MODE in ("empty", "malformed"):
+    if name == "get_topic_tree" and MODE == "empty":
         return _result({})
+
+    # What opcua-mcp returned before 1.1.1.
+    if name == "get_topic_tree" and MODE == "malformed":
+        return _result(
+            {
+                "Plant": {
+                    "Flow": {"value": 42.0},
+                    "Level": {"node_id": "x", "error": "no answer"},
+                }
+            }
+        )
 
     if name == "get_topic_tree":
         # Real shape (mqtt-mcp's build_topic_tree): no "children" wrapper —
         # each level is either a leaf dict (has "tag_id") or a plain map of
         # further segments.
+        values = arguments.get("include_values") and MODE != "novalues"
+
+        def leaf(tag: str) -> dict:
+            reading = _vqt("2026-01-01T00:00:00.000Z") if values else {}
+            return {**reading, "tag_id": tag}
+
         return _result(
             {
                 "Plant": {
                     "WTP": {
                         "Pump": {
                             "RawWater_01": {
-                                "Flow": {"tag_id": "Plant/WTP/Pump/RawWater_01/Flow"},
-                                "Running": {
-                                    "tag_id": "Plant/WTP/Pump/RawWater_01/Running"
-                                },
+                                "Flow": leaf("Plant/WTP/Pump/RawWater_01/Flow"),
+                                "Running": leaf("Plant/WTP/Pump/RawWater_01/Running"),
                             }
                         }
                     }

@@ -83,6 +83,7 @@ CHECK_HISTORY_KNOWN = (
 )
 CHECK_SCAN = "browse/scan: non-empty result under 'entries'"
 CHECK_TREE = "get_topic_tree/get_node_tree: structured hierarchy"
+CHECK_TREE_VALUES = "get_topic_tree/get_node_tree: values are valid VQTs"
 CHECK_INVALID_VALUE = "write_tag: out-of-range value maps to INVALID_VALUE"
 
 
@@ -207,7 +208,7 @@ async def run_conformance(
                         await _check_scan(
                             report, session, tools_result.tools, scan_args
                         )
-                        await _check_tree(report, session, tool_names)
+                        await _check_tree(report, session, tools_result.tools)
                     if write_tag_id is None or invalid_value is None:
                         report.skip(
                             CHECK_INVALID_VALUE,
@@ -411,7 +412,13 @@ async def _check_read_tag_history(
     report.add("read_tag_history: returns VQT list or HISTORY_UNAVAILABLE", ok, message)
 
 
-_KNOWN_TAG_CHECKS = (CHECK_READ_KNOWN, CHECK_HISTORY_KNOWN, CHECK_SCAN, CHECK_TREE)
+_KNOWN_TAG_CHECKS = (
+    CHECK_READ_KNOWN,
+    CHECK_HISTORY_KNOWN,
+    CHECK_SCAN,
+    CHECK_TREE,
+    CHECK_TREE_VALUES,
+)
 
 
 def _error_code(payload: dict) -> str | None:
@@ -628,14 +635,53 @@ def _entry_problems(entries: list) -> list[str]:
     ]
 
 
-async def _check_tree(
-    report: ConformanceReport, session: ClientSession, tool_names: set[str]
-) -> None:
-    tool = next(iter(sorted(tool_names & TREE_TOOL_ALTERNATIVES)), None)
+def _tree_problems(tree: dict, path: str = "") -> tuple[int, list[str]]:
+    """How many readings a tree holds, and what's wrong with them.
+
+    The adapters' trees differ, but in each a reading is an object with a
+    `value` that isn't itself an object. (An MQTT topic level called "value"
+    is one.) An OPC-UA node that couldn't be read has an `error` instead; only
+    those nodes have a `node_id`, and an MQTT topic may end in "error".
+    """
+    count, problems = 0, []
+    for name, node in tree.items():
+        if not isinstance(node, dict):
+            continue
+        here = f"{path}/{name}" if path else name
+        if "value" in node and not isinstance(node["value"], dict):
+            count += 1
+            problems += [f"{here}: {p}" for p in _vqt_problems(node)]
+        elif "error" in node and "node_id" in node:
+            count += 1
+            problems += [f"{here}: {p}" for p in _tree_error_problems(node["error"])]
+        below, more = _tree_problems(node, here)
+        count += below
+        problems += more
+    return count, problems
+
+
+def _tree_error_problems(error) -> list[str]:
+    if isinstance(error, dict) and all(
+        isinstance(error.get(key), str) for key in ("code", "message")
+    ):
+        return []
+    return [f"error {error!r} has no code and message"]
+
+
+async def _check_tree(report: ConformanceReport, session: ClientSession, tools) -> None:
+    by_name = {t.name: t for t in tools}
+    tool = next(iter(sorted(by_name.keys() & TREE_TOOL_ALTERNATIVES)), None)
     if tool is None:
         report.add(CHECK_TREE, False, "no get_topic_tree or get_node_tree tool")
+        report.skip(CHECK_TREE_VALUES, "skipped (no tree tool)")
         return
-    result = await session.call_tool(tool, {})
+    # Values are off by default. One call covers both checks: mqtt-mcp's takes
+    # 10 s.
+    schema = by_name[tool].input_schema or {}
+    has_values = "include_values" in schema.get("properties", {})
+    result = await session.call_tool(
+        tool, {"include_values": True} if has_values else {}
+    )
     payload = _payload(result)
     # opcua-mcp wraps its tree as {"tree": {...}, "node_count", "truncated"};
     # mqtt-mcp returns the hierarchy itself.
@@ -648,6 +694,22 @@ async def _check_tree(
             f"ok ({tool})"
             if ok
             else f"{tool}: expected a non-empty object, got: {payload}"
+        ),
+    )
+    if not ok:
+        report.skip(CHECK_TREE_VALUES, "skipped (no tree to check)")
+        return
+    count, problems = _tree_problems(tree)
+    if not count:
+        report.skip(CHECK_TREE_VALUES, f"skipped ({tool} returned no values)")
+        return
+    report.add(
+        CHECK_TREE_VALUES,
+        not problems,
+        (
+            f"ok ({tool}: {count} readings)"
+            if not problems
+            else f"{tool}: " + "; ".join(problems[:5])
         ),
     )
 
