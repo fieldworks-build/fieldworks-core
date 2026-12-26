@@ -1,6 +1,6 @@
 # Plan: Crawl the whole OPC-UA server, and say what's missing
 
-Issue: #61 · Status: accepted · Accepted: 2026-12-26
+Issue: #61 · Status: done · Accepted: 2026-12-26
 
 ## Intent
 `crawl_opcua()` finds tags at any depth, and a caller can tell a complete crawl from a partial or
@@ -47,8 +47,8 @@ Reproduced with the published opcua-mcp 1.1.2:
 - `README.md`: one line on `problems`.
 
 ## Other repos
-- **waterworks-ai:** a `CrawlError` already lands in `stats.opcua_error`. Showing `problems` too needs
-  a small change there. Issue to be drafted once this is released.
+- **waterworks-ai:** a `CrawlError` already lands in `stats.opcua_error`, but wrapped by the MCP client,
+  so it reads "unhandled errors in a TaskGroup". That and showing `problems` need a small change there. Issue to be drafted once this is released.
 - **fieldworks-adapters:** adapters#48 makes folders over 1000 tags complete. Not required.
 
 ## Order of work
@@ -61,8 +61,8 @@ Reproduced with the published opcua-mcp 1.1.2:
 - **The list changes for the same server.** More real tags, no folders, no `Server` or `Types`
   entries. The only user in our repos matches `Instance/Attribute` inside a path, which still works.
   It belongs in the release notes.
-- **Many small calls.** One per folder. Fast locally, but 5,000 folders over a 20 ms link would take
-  about 100 s.
+- **Many small calls.** One per node, variables included (see Changes during build). 1,200 tags took
+  0.45 s locally, but 5,000 nodes over a 20 ms link would take about 100 s.
 - **New exceptions.** A caller that relied on `[]` for a dead server now gets an error.
 - **opcua-mcp before 1.1.2** cuts folders over 500 tags without saying so. The crawl can't detect it.
   The README will name 1.1.2 as the version for complete crawls.
@@ -82,4 +82,9 @@ Reproduced with the published opcua-mcp 1.1.2:
 - `scripts/verify.sh` ends with `VERIFY OK`.
 
 ## Changes during build
-(none yet)
+- **Variables are browsed too, not only folders.** A structured tag keeps its members under a variable,
+  and stopping there would have missed them without saying so. Properties are listed as well, as before.
+- **An error on a folder is checked against the root.** opcua-mcp gives an access-denied folder the same
+  code as a lost connection. If the root still reads, it is a problem; if not, `CrawlError`.
+- **The locked tests changed twice.** Before the fix, to add those two cases. After it, to unwrap the
+  exception in the test helper: no expectation changed.
