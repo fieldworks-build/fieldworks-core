@@ -24,10 +24,16 @@ try:
     from fieldworks.memory.graph import (
         GraphClient,
         GraphConfig,
+        UnknownUnitError,
         aggregate_specialist_query,
     )
 
-    __all__ += ["GraphClient", "GraphConfig", "aggregate_specialist_query"]
+    __all__ += [
+        "GraphClient",
+        "GraphConfig",
+        "UnknownUnitError",
+        "aggregate_specialist_query",
+    ]
 except ImportError:
     pass
 

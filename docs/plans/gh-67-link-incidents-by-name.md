@@ -1,6 +1,6 @@
 # Plan: Link incidents to their unit, by ID or name
 
-Issue: #67 · Status: accepted · Accepted: 2026-12-26
+Issue: #67 · Status: done · Accepted: 2026-12-26
 
 ## Intent
 An incident recorded against `RawWater_01` is never linked to the unit whose ID is
@@ -79,3 +79,5 @@ On a graph filled by `seed_topology()`:
 - `scripts/verify.sh` ends with `VERIFY OK`.
 
 ## Changes during build
+- An unknown fault mode or incident raises a plain `LookupError`. `UnknownUnitError` is one too, so
+  a caller can catch both.
