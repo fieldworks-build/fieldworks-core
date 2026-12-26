@@ -33,7 +33,15 @@ async def _with_adapter(mode, crawl):
     async with stdio_client(params) as (read, write):
         async with ClientSession(read, write) as session:
             await session.initialize()
-            return await crawl(session)
+            # An exception that leaves these blocks arrives wrapped in an
+            # ExceptionGroup, so carry it out by hand.
+            try:
+                paths, error = await crawl(session), None
+            except Exception as e:
+                paths, error = None, e
+    if error is not None:
+        raise error
+    return paths
 
 
 async def _crawl_opcua(mode="conformant", **kwargs):
