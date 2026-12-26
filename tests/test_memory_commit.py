@@ -402,8 +402,8 @@ def test_saving_nothing_leaves_an_empty_graph_empty(graph_client, plant):
 
 def test_a_tag_on_another_attribute_is_reported_and_left(graph, plant):
     attributes = plant[0]["attributes"]
-    attributes["Vibration"], attributes["BearingTemp"] = (
-        attributes["BearingTemp"],
+    attributes["Vibration"], attributes["MotorCurrent"] = (
+        attributes["MotorCurrent"],
         attributes["Vibration"],
     )
     before = _everything(graph)
@@ -411,3 +411,18 @@ def test_a_tag_on_another_attribute_is_reported_and_left(graph, plant):
     assert _everything(graph) == before
     assert len(result["problems"]) == 2
     assert all("RawWater_P01/" in p and "kept" in p for p in result["problems"])
+
+
+def test_a_retyped_unit_keeps_attributes_discovery_names_differently(graph, plant):
+    """Topics say BearingTemp; both types say "Bearing Temperature"."""
+    _add_type(graph)
+    for q in (
+        "CREATE (:Attribute {id: 'booster::bearing_temp', name: 'Bearing Temperature'})",
+        "MATCH (t:EquipmentType {id: 'booster'}), (a:Attribute {id: 'booster::bearing_temp'})"
+        " CREATE (t)-[:DEFINES_ATTRIBUTE]->(a)",
+    ):
+        graph.execute_write(q)
+    plant[0].update(ladybug_type_id="booster", type_confirmed=True)
+    _commit(graph, plant)
+    tag = _tag(graph, "raw_water_pump_1", "booster::bearing_temp")
+    assert tag == [f"{ROOT}/RawWater_P01/BearingTemp"]

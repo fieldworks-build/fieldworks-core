@@ -385,6 +385,8 @@ class _Planner:
                         confidence=instance.get("confidence_level") or "suspect",
                     )
                     changes.append(f"{name}: tag {binding.tag} -> {tag}")
+                # The graph's own name for it may fit where discovery's doesn't.
+                attribute_id = attribute_id or _find(binding.attribute_name, defined)
                 if retyped or not binding.attribute_id:
                     if attribute_id != binding.attribute_id:
                         self._relink(unit.id, binding_id, attribute_id)
