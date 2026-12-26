@@ -38,6 +38,7 @@ def infer_topology(
     }
 
     This shape feeds directly into fieldworks.memory.GraphClient.seed_discovered_topology.
+    A host adds "type_confirmed": True when an operator has corrected the type.
     """
     opcua_set = set(opcua_nodes)
     instances: dict[str, dict] = {}
