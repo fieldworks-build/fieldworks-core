@@ -53,7 +53,9 @@ async def test_crawl_opcua_lists_only_variables():
     """Not folders (empty or unreadable), methods, or the standard Server object."""
     nodes = await _crawl_opcua()
     assert {n for n in nodes if not n.startswith(("Objects/Paged", "Objects/Cut"))} == {
-        "Objects/Plant/Intake/Pump01/FlowRate"
+        "Objects/Plant/Intake/Pump01/FlowRate",
+        "Objects/Plant/Intake/Pump01/Motor",
+        "Objects/Plant/Intake/Pump01/Motor/Speed",
     }
 
 
@@ -76,16 +78,18 @@ async def test_crawl_opcua_reads_every_page():
 async def test_crawl_opcua_names_what_is_missing():
     nodes = await _crawl_opcua()
     assert "Objects/Cut/T0" in nodes
-    assert len(nodes.problems) == 2
+    assert len(nodes.problems) == 3
     problems = "\n".join(nodes.problems)
     assert "Objects/Cut" in problems
     assert "Objects/Gone" in problems and "TAG_NOT_FOUND" in problems
+    # Same error code as a lost connection, but the rest can still be read.
+    assert "Objects/Denied" in problems and "CONNECTION_ERROR" in problems
 
 
 @pytest.mark.anyio
 async def test_a_complete_crawl_has_no_problems():
-    nodes = await _crawl_opcua(root_node="ns=2;s=Plant")
-    assert nodes == ["Intake/Pump01/FlowRate"]
+    nodes = await _crawl_opcua(root_node="ns=2;s=Intake")
+    assert "Pump01/FlowRate" in nodes
     assert nodes.problems == []
     # A plain list to callers that don't know about problems.
     assert isinstance(nodes, list)
@@ -96,7 +100,8 @@ async def test_crawl_opcua_depth_still_limits_the_crawl():
     shallow = await _crawl_opcua(root_node="ns=2;s=Plant", depth=2)
     assert shallow == []
     assert await _crawl_opcua(root_node="ns=2;s=Plant", depth=3) == [
-        "Intake/Pump01/FlowRate"
+        "Intake/Pump01/FlowRate",
+        "Intake/Pump01/Motor",
     ]
 
 

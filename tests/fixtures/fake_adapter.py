@@ -103,6 +103,7 @@ _ADDRESS_SPACE = {
         _node("ns=2;s=Paged", "Paged"),
         _node("ns=2;s=Cut", "Cut"),
         _node("ns=2;s=Gone", "Gone"),
+        _node("ns=2;s=Denied", "Denied"),
         _node("ns=2;s=Empty", "Empty"),
     ],
     "i=2253": [_node("i=2254", "ServerArray", "Variable")],
@@ -115,7 +116,10 @@ _ADDRESS_SPACE = {
     "ns=2;s=Pump01": [
         _node("ns=2;s=Pump01.FlowRate", "FlowRate", "Variable"),
         _node("ns=2;s=Pump01.Start", "Start", "Method"),
+        _node("ns=2;s=Pump01.Motor", "Motor", "Variable"),
     ],
+    # A structured tag: its members are variables under a variable.
+    "ns=2;s=Pump01.Motor": [_node("ns=2;s=Pump01.Motor.Speed", "Speed", "Variable")],
     "ns=2;s=Paged": _tags("Paged", 0, 5),
     "ns=2;s=Cut": _tags("Cut", 0, 2),
     "ns=2;s=Empty": [],
@@ -125,9 +129,13 @@ _browses = 0
 
 def _browse(arguments: dict) -> types.CallToolResult:
     node = arguments.get("node_id", OBJECTS)
-    if node not in _ADDRESS_SPACE:
+    if node == "ns=2;s=Gone":
         return _error("TAG_NOT_FOUND", node)
-    children = _ADDRESS_SPACE[node]
+    # What opcua-mcp gives for BadUserAccessDenied: the same code as for a
+    # lost connection.
+    if node == "ns=2;s=Denied":
+        return _error("CONNECTION_ERROR", node)
+    children = _ADDRESS_SPACE.get(node, [])
     # Cut has more tags, but this adapter can't return them.
     if node == "ns=2;s=Cut":
         return _result({"entries": children, "truncated": True})
