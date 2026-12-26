@@ -47,3 +47,20 @@ def test_get_context_includes_recent_incidents(graph_client, wtp_topology, tmp_p
     context = client.get_context(area_id, [instance_id])
     assert "Bearing vibration trending upward." in context
     assert instance_id in context
+
+
+def test_get_context_skips_a_unit_the_graph_does_not_have(
+    graph_client, wtp_topology, tmp_path, caplog
+):
+    """Memory must not stop a session, so the prompt is still built (gh-67)."""
+    from fieldworks.topology.seeder import seed_topology
+
+    seed_topology(wtp_topology, graph_client)
+    client = _make_client(graph_client, tmp_path)
+    graph_client.record_incident(
+        "s1", "raw_water_pump_1", "Bearing worn.", 0.8, "fault_detected"
+    )
+
+    context = client.get_context("intake", ["Pump 99", "Raw Water Pump 1"])
+    assert "Bearing worn." in context
+    assert "Pump 99" in caplog.text
