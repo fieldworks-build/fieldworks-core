@@ -213,3 +213,6 @@ async def test_discovered_instances_seed_into_graph(graph_client):
 
     rows = graph_client.query_graph("MATCH (e:Equipment) RETURN e.id AS id")
     assert {r["id"] for r in rows} == {i["instance_id"] for i in instances}
+    # Each with its area and type, or get_topology() leaves it out (gh-65).
+    found = {r["equipment"] for r in graph_client.get_topology()}
+    assert found == {i["instance_id"] for i in instances}
