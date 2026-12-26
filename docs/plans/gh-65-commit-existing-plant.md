@@ -1,6 +1,6 @@
 # Plan: Commit a discovery without duplicating the plant
 
-Issue: #65 · Status: accepted · Accepted: 2026-12-26
+Issue: #65 · Status: done · Accepted: 2026-12-26
 
 ## Intent
 Committing a discovered topology to a graph that already holds the plant adds a second copy of every
@@ -106,3 +106,14 @@ Live: the simulator's discovery against waterworks-ai's seeded graph adds nothin
 `scripts/verify.sh` ends with `VERIFY OK`.
 
 ## Changes during build
+- **Attributes are matched by name, ignoring case and punctuation.** Topics say `DischargePressure`
+  where a topology says "Discharge Pressure". An exact match wins, and a loose one counts only if
+  there is just one.
+- When a type is replaced, the unit's bindings move to the new type's attributes. A binding with no
+  match there is reported.
+- The graph's area stays too, for the same reason as its type. A different one is reported.
+- Two tags for one attribute: the one the graph knows stays, and the other is reported.
+- A known tag stays on the attribute the graph gives it. If discovery names another, that is
+  reported.
+- A commit that saves no unit writes nothing, so it can't leave a lone facility in an empty graph.
+- The live check used the discovery recorded for waterworks-ai#132, not a new crawl.

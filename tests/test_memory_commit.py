@@ -337,3 +337,77 @@ def test_a_malformed_instance_fails_alone(graph, plant):
     result = _commit(graph, plant + [{"attributes": {}}, "not an instance"])
     assert result["seeded_count"] == 3
     assert result["errors"] == 2
+
+
+# ── Attribute names ───────────────────────────────────────────────────────
+
+
+def _define(graph, *names):
+    """Give the pump type more attributes, each bound on raw_water_pump_1."""
+    for name in names:
+        p = {"id": f"centrifugal_pump::{name}", "name": name, "tag": f"old/{name}"}
+        for q in (
+            "CREATE (:Attribute {id: $id, name: $name})",
+            "CREATE (:TagBinding {id: $id, tag_id: $tag, confidence: 'verified', notes: ''})",
+            "MATCH (t:EquipmentType {id: 'centrifugal_pump'}), (a:Attribute {id: $id})"
+            " CREATE (t)-[:DEFINES_ATTRIBUTE]->(a)",
+            "MATCH (e:Equipment {id: 'raw_water_pump_1'}), (b:TagBinding {id: $id})"
+            " CREATE (e)-[:BINDS_ATTRIBUTE {attribute_id: $id}]->(b)",
+            "MATCH (b:TagBinding {id: $id}), (a:Attribute {id: $id})"
+            " CREATE (b)-[:BINDING_OF]->(a)",
+        ):
+            graph.execute_write(q, {k: v for k, v in p.items() if f"${k}" in q})
+
+
+@pytest.mark.parametrize(
+    "one, other",
+    [("温度", "圧力"), ("圧力", "温度"), ("Level 1", "Level1"), ("Level1", "Level 1")],
+)
+def test_names_that_look_alike_stay_apart(graph, plant, one, other):
+    _define(graph, one, other)
+    plant[0]["attributes"][one] = {"tag": "new/tag"}
+    _commit(graph, plant)
+    assert _tag(graph, "raw_water_pump_1", f"centrifugal_pump::{one}") == ["new/tag"]
+    kept = _tag(graph, "raw_water_pump_1", f"centrifugal_pump::{other}")
+    assert kept == [f"old/{other}"]
+
+
+def test_a_name_that_could_be_two_attributes_is_not_guessed(graph, plant):
+    _define(graph, "Level 1", "Level1")
+    plant[0]["attributes"]["level_1"] = {"tag": "new/tag"}
+    result = _commit(graph, plant)
+    for name in ("Level 1", "Level1"):
+        tag = _tag(graph, "raw_water_pump_1", f"centrifugal_pump::{name}")
+        assert tag == [f"old/{name}"]
+    assert any("level_1" in p for p in result["problems"])
+
+
+def test_two_tags_for_one_attribute_are_not_guessed(graph, plant):
+    """The known tag stays; the second one is reported."""
+    plant[0]["attributes"]["vibration"] = {"tag": "second/vibration"}
+    before = _everything(graph)
+    result = _commit(graph, plant)
+    assert _everything(graph) == before
+    (problem,) = result["problems"]
+    assert "second/vibration" in problem
+
+
+def test_saving_nothing_leaves_an_empty_graph_empty(graph_client, plant):
+    before = _everything(graph_client)
+    assert _commit(graph_client, [{"attributes": {}}])["errors"] == 1
+    assert _everything(graph_client) == before
+    assert _commit(graph_client, plant)["added"] == 3
+    assert len(graph_client.get_topology()) == 3
+
+
+def test_a_tag_on_another_attribute_is_reported_and_left(graph, plant):
+    attributes = plant[0]["attributes"]
+    attributes["Vibration"], attributes["BearingTemp"] = (
+        attributes["BearingTemp"],
+        attributes["Vibration"],
+    )
+    before = _everything(graph)
+    result = _commit(graph, plant)
+    assert _everything(graph) == before
+    assert len(result["problems"]) == 2
+    assert all("RawWater_P01/" in p and "kept" in p for p in result["problems"])

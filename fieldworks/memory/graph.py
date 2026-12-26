@@ -13,6 +13,7 @@ static and defined by the framework, not runtime input.
 
 from __future__ import annotations
 
+import functools
 import re
 import threading
 import uuid
@@ -23,11 +24,24 @@ from typing import Any
 
 import ladybug as lb
 
+from fieldworks.memory import commit
+
 _PACKAGED_SCHEMA_PATH = Path(__file__).parent / "schema.cypher"
 
 # ISA-18.2 three-tier vocabulary — see fieldworks.agents.deadband.SEVERITY_TIERS.
 # Highest tier wins when multiple FaultModes affect the same attribute.
 _SEVERITY_RANK = {"advisory": 0, "warning": 1, "critical": 2}
+
+
+def _one_at_a_time(write):
+    """Run a GraphClient method while holding its write lock."""
+
+    @functools.wraps(write)
+    def wrapped(self, *args, **kwargs):
+        with self._write_lock:
+            return write(self, *args, **kwargs)
+
+    return wrapped
 
 
 @dataclass
@@ -47,7 +61,7 @@ class GraphClient:
     """LadybugDB (Kuzu) client for the Fieldworks equipment/fault graph.
 
     One client per database. The connection is created lazily on first use
-    and reused; a lock guards initialization only, not individual queries.
+    and reused. Writes take turns; reads don't wait.
     """
 
     def __init__(self, config: GraphConfig):
@@ -55,6 +69,10 @@ class GraphClient:
         self._db: lb.Database | None = None
         self._conn: lb.Connection | None = None
         self._lock = threading.Lock()
+        # The database refuses a second write while a commit's transaction is
+        # open, so every write waits its turn. Reentrant: a commit reads
+        # through execute_write().
+        self._write_lock = threading.RLock()
 
     def _get_conn(self) -> lb.Connection:
         with self._lock:
@@ -90,7 +108,9 @@ class GraphClient:
         connection. Call this directly to load an example seed file such as
         examples/waterworks/schema_seed.cypher.
         """
-        self._execute_cypher_file(self._get_conn(), path)
+        conn = self._get_conn()
+        with self._write_lock:
+            self._execute_cypher_file(conn, path)
 
     @staticmethod
     def _execute_cypher_file(conn: lb.Connection, path: str | Path) -> None:
@@ -278,8 +298,10 @@ class GraphClient:
         topology seeder). Unlike query_graph(), this permits CREATE/MERGE/etc.
         """
         conn = self._get_conn()
-        return list(conn.execute(cypher, parameters).rows_as_dict())
+        with self._write_lock:
+            return list(conn.execute(cypher, parameters).rows_as_dict())
 
+    @_one_at_a_time
     def record_incident(
         self,
         session_id: str,
@@ -327,6 +349,7 @@ class GraphClient:
             )
         return incident_id
 
+    @_one_at_a_time
     def record_observation(
         self,
         session_id: str,
@@ -364,6 +387,7 @@ class GraphClient:
         )
         return obs_id
 
+    @_one_at_a_time
     def link_incident_precedes(
         self, incident_a_id: str, incident_b_id: str, hours_apart: float
     ) -> None:
@@ -381,179 +405,33 @@ class GraphClient:
         facility_id: str,
         facility_name: str,
         instances: list[dict],
+        dry_run: bool = False,
     ) -> dict:
-        """Bulk-write a topology-builder discovered topology into LadybugDB.
+        """Commit the topology that infer_topology() found, all or nothing.
 
-        Creates Equipment, IS_TYPE, CONTAINS_EQUIPMENT, TagBinding, BINDS_ATTRIBUTE,
-        and BINDING_OF nodes/relationships. Skips anything that already exists.
-        instances: output of topology-builder inference.py infer_topology()
+        A unit the graph already holds, matched by its tags and then by its ID
+        or name, is changed only where discovery differs. Its type stays unless
+        the instance has type_confirmed: true. An empty graph gets the areas and
+        types discovery names. Nothing is ever deleted.
+
+        Returns:
+            seeded_count, errors: units saved (changed or not), and not saved.
+            added, updated, unchanged, failed: the same units, counted by result.
+            units: one per instance, with instance_id, equipment_id (its ID in
+                the graph), result and changes.
+            problems: what couldn't be matched or linked, one line each.
+
+        dry_run returns the same and writes nothing. Raises RuntimeError if the
+        database refuses a write; nothing is saved then.
         """
-        conn = self._get_conn()
-        seeded = 0
-        errors = 0
-
-        result = conn.execute(
-            "MATCH (f:Facility {id: $id}) RETURN count(f) AS c", {"id": facility_id}
-        )
-        if list(result.rows_as_dict())[0]["c"] == 0:
-            conn.execute(
-                """
-                CREATE (:Facility {
-                    id: $id, name: $name,
-                    description: '', timezone: 'UTC', units_system: 'metric'
-                })
-                """,
-                {"id": facility_id, "name": facility_name},
+        with self._write_lock:
+            self._get_conn()
+            plan = commit.plan_commit(
+                self.execute_write, facility_id, facility_name, instances
             )
-
-        for inst in instances:
-            try:
-                eid = inst["instance_id"]
-                type_id = inst.get("ladybug_type_id", "")
-                area_id = inst.get("area_id", "")
-                confidence = inst.get("confidence_level", "suspect")
-
-                # ── Equipment node ────────────────────────────────────────
-                result = conn.execute(
-                    "MATCH (e:Equipment {id: $id}) RETURN count(e) AS c", {"id": eid}
-                )
-                if list(result.rows_as_dict())[0]["c"] == 0:
-                    conn.execute(
-                        """
-                        CREATE (:Equipment {
-                            id: $id, name: $id,
-                            description: '', commissioned: date('2000-01-01'), notes: ''
-                        })
-                        """,
-                        {"id": eid},
-                    )
-
-                # ── IS_TYPE ───────────────────────────────────────────────
-                if type_id:
-                    result = conn.execute(
-                        """
-                        MATCH (e:Equipment {id: $eid})-[:IS_TYPE]->(t:EquipmentType {id: $type_id})
-                        RETURN count(e) AS c
-                        """,
-                        {"eid": eid, "type_id": type_id},
-                    )
-                    if list(result.rows_as_dict())[0]["c"] == 0:
-                        try:
-                            conn.execute(
-                                """
-                                MATCH (e:Equipment {id: $eid}), (t:EquipmentType {id: $type_id})
-                                CREATE (e)-[:IS_TYPE]->(t)
-                                """,
-                                {"eid": eid, "type_id": type_id},
-                            )
-                        except Exception:
-                            pass  # EquipmentType may not exist in a blank DB
-
-                # ── CONTAINS_EQUIPMENT from ProcessArea ──────────────────
-                if area_id:
-                    result = conn.execute(
-                        """
-                        MATCH (a:ProcessArea {id: $area_id})-[:CONTAINS_EQUIPMENT]->(e:Equipment {id: $eid})
-                        RETURN count(e) AS c
-                        """,
-                        {"area_id": area_id, "eid": eid},
-                    )
-                    if list(result.rows_as_dict())[0]["c"] == 0:
-                        try:
-                            conn.execute(
-                                """
-                                MATCH (a:ProcessArea {id: $area_id}), (e:Equipment {id: $eid})
-                                CREATE (a)-[:CONTAINS_EQUIPMENT]->(e)
-                                """,
-                                {"area_id": area_id, "eid": eid},
-                            )
-                        except Exception:
-                            pass  # ProcessArea may not exist in a blank DB
-
-                # ── TagBindings ───────────────────────────────────────────
-                for attr_name, attr_info in inst.get("attributes", {}).items():
-                    try:
-                        tag_id = attr_info["tag"]
-                        safe_attr = (
-                            attr_name.replace("/", "_")
-                            .replace(" ", "_")
-                            .replace("'", "")
-                        )
-                        bind_id = f"topo_{eid}_{safe_attr}"
-
-                        result = conn.execute(
-                            "MATCH (tb:TagBinding {id: $id}) RETURN count(tb) AS c",
-                            {"id": bind_id},
-                        )
-                        if list(result.rows_as_dict())[0]["c"] == 0:
-                            conn.execute(
-                                """
-                                CREATE (:TagBinding {
-                                    id: $id, tag_id: $tag_id,
-                                    confidence: $confidence, notes: ''
-                                })
-                                """,
-                                {
-                                    "id": bind_id,
-                                    "tag_id": tag_id,
-                                    "confidence": confidence,
-                                },
-                            )
-
-                        attr_result = conn.execute(
-                            """
-                            MATCH (e:Equipment {id: $eid})-[:IS_TYPE]->(t:EquipmentType)
-                                  -[:DEFINES_ATTRIBUTE]->(a:Attribute {name: $attr_name})
-                            RETURN a.id AS attr_id
-                            """,
-                            {"eid": eid, "attr_name": attr_name},
-                        )
-                        attr_rows = list(attr_result.rows_as_dict())
-                        attr_id_db = attr_rows[0]["attr_id"] if attr_rows else ""
-
-                        result = conn.execute(
-                            """
-                            MATCH (e:Equipment {id: $eid})-[:BINDS_ATTRIBUTE]->(tb:TagBinding {id: $bind_id})
-                            RETURN count(e) AS c
-                            """,
-                            {"eid": eid, "bind_id": bind_id},
-                        )
-                        if list(result.rows_as_dict())[0]["c"] == 0:
-                            conn.execute(
-                                """
-                                MATCH (e:Equipment {id: $eid}), (tb:TagBinding {id: $bind_id})
-                                CREATE (e)-[:BINDS_ATTRIBUTE {attribute_id: $attr_id}]->(tb)
-                                """,
-                                {"eid": eid, "bind_id": bind_id, "attr_id": attr_id_db},
-                            )
-
-                        if attr_id_db:
-                            result = conn.execute(
-                                """
-                                MATCH (tb:TagBinding {id: $bind_id})-[:BINDING_OF]->(a:Attribute {id: $attr_id})
-                                RETURN count(tb) AS c
-                                """,
-                                {"bind_id": bind_id, "attr_id": attr_id_db},
-                            )
-                            if list(result.rows_as_dict())[0]["c"] == 0:
-                                conn.execute(
-                                    """
-                                    MATCH (tb:TagBinding {id: $bind_id}), (a:Attribute {id: $attr_id})
-                                    CREATE (tb)-[:BINDING_OF]->(a)
-                                    """,
-                                    {"bind_id": bind_id, "attr_id": attr_id_db},
-                                )
-                    except Exception:
-                        pass  # individual attribute binding failures don't fail the instance
-
-                seeded += 1
-            except Exception:
-                errors += 1
-
-        return {"seeded_count": seeded, "errors": errors}
-
-
-# ── Module-level helpers ─────────────────────────────────────────────────
+            if not dry_run:
+                commit.apply_commit(self._db, plan)
+        return plan.result
 
 
 def aggregate_specialist_query(rows: list[dict]) -> dict:
