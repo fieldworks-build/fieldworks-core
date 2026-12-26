@@ -33,6 +33,10 @@ _PACKAGED_SCHEMA_PATH = Path(__file__).parent / "schema.cypher"
 _SEVERITY_RANK = {"advisory": 0, "warning": 1, "critical": 2}
 
 
+class UnknownUnitError(LookupError):
+    """The graph has no such unit, or the name fits more than one."""
+
+
 def _one_at_a_time(write):
     """Run a GraphClient method while holding its write lock."""
 
@@ -182,7 +186,33 @@ class GraphClient:
         )
         return list(result.rows_as_dict())
 
+    def _unit(self, id_or_name: str) -> tuple[str, str]:
+        """A unit's (ID, name). Agents know units by name, and a graph filled
+        from topology.yaml has IDs of its own. An ID wins over a name."""
+        rows = self.execute_write(
+            "MATCH (e:Equipment) WHERE e.id = $unit OR e.name = $unit "
+            "RETURN e.id AS id, e.name AS name ORDER BY e.id",
+            {"unit": id_or_name},
+        )
+        found = [r for r in rows if r["id"] == id_or_name] or rows
+        if not found:
+            raise UnknownUnitError(f"no unit in the graph is called {id_or_name!r}")
+        if len(found) > 1:
+            ids = ", ".join(r["id"] for r in found)
+            raise UnknownUnitError(f"{id_or_name!r} could be any of: {ids}")
+        return found[0]["id"], found[0]["name"]
+
+    def _require(self, label: str, node_id: str) -> None:
+        rows = self.execute_write(
+            f"MATCH (n:{label} {{id: $id}}) RETURN n.id AS id", {"id": node_id}
+        )
+        if not rows:
+            raise LookupError(f"no {label} in the graph has the ID {node_id!r}")
+
     def get_equipment_history(self, equipment_id: str, limit: int = 10) -> dict:
+        """What the graph remembers about one unit, by its ID or name. Raises
+        UnknownUnitError: an empty history means nothing was recorded."""
+        equipment_id, equipment_name = self._unit(equipment_id)
         conn = self._get_conn()
 
         inc = conn.execute(
@@ -221,6 +251,7 @@ class GraphClient:
 
         return {
             "equipment_id": equipment_id,
+            "equipment_name": equipment_name,
             "incidents": incidents,
             "observations": observations,
             "decision_patterns": decisions,
@@ -311,43 +342,39 @@ class GraphClient:
         status: str,
         fault_mode_id: str | None = None,
     ) -> str:
-        conn = self._get_conn()
-        incident_id = str(uuid.uuid4())[:12]
-        ts = datetime.now(timezone.utc).isoformat()
-
-        conn.execute(
-            """
-            CREATE (:Incident {
+        """Save an incident on a unit, given by ID or name, and return its ID.
+        Raises LookupError, saving nothing, if the unit (UnknownUnitError) or
+        the fault mode isn't in the graph."""
+        parameters = {
+            "unit": self._unit(equipment_id)[0],
+            "id": str(uuid.uuid4())[:12],
+            "session_id": session_id,
+            "ts": datetime.now(timezone.utc).isoformat(),
+            "diagnosis": diagnosis,
+            "confidence": confidence,
+            "status": status,
+        }
+        match, link = "", ""
+        if fault_mode_id:
+            self._require("FaultMode", fault_mode_id)
+            parameters["fault_mode"] = fault_mode_id
+            match = ", (fm:FaultMode {id: $fault_mode})"
+            link = "CREATE (i)-[:CONSISTENT_WITH]->(fm)"
+        # One statement, so an incident is never saved without its links.
+        self.execute_write(
+            f"""
+            MATCH (e:Equipment {{id: $unit}}){match}
+            CREATE (i:Incident {{
                 id: $id, session_id: $session_id, timestamp: $ts,
                 diagnosis: $diagnosis, confidence: $confidence,
                 status: $status, outcome: 'monitoring'
-            })
-            """,
-            {
-                "id": incident_id,
-                "session_id": session_id,
-                "ts": ts,
-                "diagnosis": diagnosis,
-                "confidence": confidence,
-                "status": status,
-            },
-        )
-        conn.execute(
-            """
-            MATCH (i:Incident {id: $incident_id}), (e:Equipment {id: $equipment_id})
+            }})
             CREATE (i)-[:INCIDENT_ON]->(e)
+            {link}
             """,
-            {"incident_id": incident_id, "equipment_id": equipment_id},
+            parameters,
         )
-        if fault_mode_id:
-            conn.execute(
-                """
-                MATCH (i:Incident {id: $incident_id}), (fm:FaultMode {id: $fault_mode_id})
-                CREATE (i)-[:CONSISTENT_WITH]->(fm)
-                """,
-                {"incident_id": incident_id, "fault_mode_id": fault_mode_id},
-            )
-        return incident_id
+        return parameters["id"]
 
     @_one_at_a_time
     def record_observation(
@@ -358,41 +385,39 @@ class GraphClient:
         confidence: float,
         specialist: str,
     ) -> str:
-        conn = self._get_conn()
-        obs_id = str(uuid.uuid4())[:12]
-        ts = datetime.now(timezone.utc).isoformat()
-
-        conn.execute(
+        """Save an observation on a unit, given by ID or name, and return its
+        ID. Raises UnknownUnitError, saving nothing."""
+        parameters = {
+            "unit": self._unit(equipment_id)[0],
+            "id": str(uuid.uuid4())[:12],
+            "session_id": session_id,
+            "ts": datetime.now(timezone.utc).isoformat(),
+            "text": text,
+            "confidence": confidence,
+            "specialist": specialist,
+        }
+        self.execute_write(
             """
-            CREATE (:Observation {
+            MATCH (e:Equipment {id: $unit})
+            CREATE (o:Observation {
                 id: $id, session_id: $session_id, timestamp: $ts,
                 text: $text, confidence: $confidence, specialist: $specialist
             })
-            """,
-            {
-                "id": obs_id,
-                "session_id": session_id,
-                "ts": ts,
-                "text": text,
-                "confidence": confidence,
-                "specialist": specialist,
-            },
-        )
-        conn.execute(
-            """
-            MATCH (o:Observation {id: $obs_id}), (e:Equipment {id: $equipment_id})
             CREATE (o)-[:OBSERVATION_ON]->(e)
             """,
-            {"obs_id": obs_id, "equipment_id": equipment_id},
+            parameters,
         )
-        return obs_id
+        return parameters["id"]
 
     @_one_at_a_time
     def link_incident_precedes(
         self, incident_a_id: str, incident_b_id: str, hours_apart: float
     ) -> None:
-        conn = self._get_conn()
-        conn.execute(
+        """Record that incident A came hours_apart before B. Raises LookupError
+        if either isn't in the graph."""
+        self._require("Incident", incident_a_id)
+        self._require("Incident", incident_b_id)
+        self.execute_write(
             """
             MATCH (a:Incident {id: $a_id}), (b:Incident {id: $b_id})
             CREATE (a)-[:PRECEDES {hours_apart: $hours_apart}]->(b)

@@ -7,10 +7,13 @@ has a single optional dependency to check for None.
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass
 
-from fieldworks.memory.graph import GraphClient
+from fieldworks.memory.graph import GraphClient, UnknownUnitError
 from fieldworks.memory.specialist import SpecialistMemory
+
+logger = logging.getLogger(__name__)
 
 _MAX_INCIDENTS_PER_INSTANCE = 3
 
@@ -35,9 +38,14 @@ class MemoryClient:
 
         incident_lines: list[str] = []
         for instance_id in instance_ids:
-            history = self.graph.get_equipment_history(
-                instance_id, limit=_MAX_INCIDENTS_PER_INSTANCE
-            )
+            try:
+                history = self.graph.get_equipment_history(
+                    instance_id, limit=_MAX_INCIDENTS_PER_INSTANCE
+                )
+            except UnknownUnitError as e:
+                # Missing memory must not stop a session.
+                logger.warning("no incident history in the prompt: %s", e)
+                continue
             for inc in history["incidents"]:
                 incident_lines.append(
                     f"  - {instance_id} [{inc['ts']}] {inc['status']}"
