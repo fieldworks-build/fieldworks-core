@@ -1,6 +1,6 @@
 # Plan: Check the values in an adapter's tree
 
-Issue: #60 · Status: accepted · Accepted: 2026-12-26
+Issue: #60 · Status: done · Accepted: 2026-12-26
 
 ## Intent
 The conformance suite fails an adapter whose tree returns a value without its quality or timestamp.
@@ -38,7 +38,8 @@ opcua-mcp did that until 1.1.1 and passed.
 
 ## Other repos
 - **fieldworks-spec:** none required. Part II's list of checks could mention it. Optional, not filed.
-- **fieldworks-adapters:** none. Its CI runs this suite and gains the check with the next release.
+- **fieldworks-adapters:** its CI installs the newest core and fails if any modbus-mcp check is skipped,
+  which this one will be. That workflow must allow the skip before core is released.
 
 ## Order of work
 1. Tests and fixture, then the check.
@@ -64,4 +65,7 @@ opcua-mcp did that until 1.1.1 and passed.
 - `scripts/verify.sh` ends with `VERIFY OK`.
 
 ## Changes during build
-(none yet)
+- **A node's `error` is only checked where there is a `node_id`.** An MQTT topic may end in `/error`,
+  and its reading would have been taken for a node error.
+- **The adapters CI does need a change** (see Other repos). The plan had said none.
+- mqtt-mcp 1.1.0 was checked against a small Python broker, since Docker wasn't running. It passes.

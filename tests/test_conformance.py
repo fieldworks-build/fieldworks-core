@@ -147,10 +147,18 @@ from fieldworks.adapters.conformance import (  # noqa: E402
     CHECK_READ_KNOWN,
     CHECK_SCAN,
     CHECK_TREE,
+    CHECK_TREE_VALUES,
+    _tree_problems,
 )
 
 TAG = "Plant/WTP/Pump/RawWater_01/Flow"
-KNOWN = (CHECK_READ_KNOWN, CHECK_HISTORY_KNOWN, CHECK_SCAN, CHECK_TREE)
+KNOWN = (
+    CHECK_READ_KNOWN,
+    CHECK_HISTORY_KNOWN,
+    CHECK_SCAN,
+    CHECK_TREE,
+    CHECK_TREE_VALUES,
+)
 LIVE = {"connect_host": "localhost", "connect_port": 1883}
 
 
@@ -197,7 +205,57 @@ async def test_given_tag_runs_known_checks_and_catches_bad_data():
     assert "not ISO 8601 UTC" in read.message
     assert "not ordered" in checks[CHECK_HISTORY_KNOWN].message
     assert not checks[CHECK_SCAN].passed
-    assert not checks[CHECK_TREE].passed
+    # The hierarchy is there. Its values are what's wrong.
+    assert checks[CHECK_TREE].passed
+    tree = checks[CHECK_TREE_VALUES]
+    assert not tree.passed
+    assert "Plant/Flow: missing quality" in tree.message
+    assert "Plant/Level: error" in tree.message
+
+
+@pytest.mark.anyio
+async def test_a_tree_without_values_skips_the_value_check():
+    checks = _checks(await _run("novalues", **LIVE))
+    assert checks[CHECK_TREE].passed
+    assert checks[CHECK_TREE_VALUES].skipped
+    assert "no values" in checks[CHECK_TREE_VALUES].message
+
+
+READING = {
+    "tag_id": "a",
+    "value": 1.0,
+    "quality": "good",
+    "timestamp": "2026-01-01T00:00:00.000Z",
+    "units": "",
+}
+
+
+def test_tree_readings_are_found_in_every_adapters_shape():
+    # opcua-mcp: under children, and on a node that has children itself.
+    opcua = {"Pump": {"node_id": "x", "children": {"Flow": {**READING}}}}
+    assert _tree_problems(opcua) == (1, [])
+    struct = {"Motor": {**READING, "children": {"Speed": {"value": 1.0}}}}
+    count, problems = _tree_problems(struct)
+    assert count == 2
+    assert all(p.startswith("Motor/children/Speed: ") for p in problems)
+    # mqtt-mcp: a topic level may itself be called "value" or "error".
+    assert _tree_problems({"value": {"a": {**READING}}}) == (1, [])
+    assert _tree_problems({"error": {"a": {**READING}}}) == (1, [])
+    assert _tree_problems({"Pump": {"error": {**READING}}}) == (1, [])
+    # modbus-mcp: lists of tags, no readings.
+    assert _tree_problems({"holding": [{"tag_id": "holding:1"}]}) == (0, [])
+
+
+def test_a_tree_error_needs_a_code_and_a_message():
+    ok = {"A": {"node_id": "x", "error": {"code": "TIMEOUT", "message": "m"}}}
+    assert _tree_problems(ok) == (1, [])
+    count, problems = _tree_problems({"A": {"node_id": "x", "error": "no answer"}})
+    assert count == 1 and "error" in problems[0]
+
+
+def test_a_stale_good_reading_in_a_tree_is_a_problem():
+    _, problems = _tree_problems({"A": {**READING, "stale": True}})
+    assert "stale is true with quality good" in problems[0]
 
 
 @pytest.mark.anyio
