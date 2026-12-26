@@ -26,23 +26,113 @@ async def test_crawl_mqtt_returns_topic_names():
     assert "Plant/WTP/Pump/RawWater_01/Running" in topics
 
 
-@pytest.mark.anyio
-async def test_crawl_opcua_flattens_tree_to_leaf_paths():
-    from fieldworks.topology_builder.discovery import crawl_opcua
-
+async def _with_adapter(mode, crawl):
     params = StdioServerParameters(
-        command=sys.executable, args=[str(FAKE_ADAPTER), "conformant"]
+        command=sys.executable, args=[str(FAKE_ADAPTER), mode]
     )
     async with stdio_client(params) as (read, write):
         async with ClientSession(read, write) as session:
             await session.initialize()
-            nodes = await crawl_opcua(session)
+            return await crawl(session)
 
-    assert "Plant/Pump/Flow" in nodes
-    assert "Plant/Pump/Running" in nodes
-    # Internal (non-leaf) nodes shouldn't appear on their own.
-    assert "Plant" not in nodes
-    assert "Plant/Pump" not in nodes
+
+async def _crawl_opcua(mode="conformant", **kwargs):
+    from fieldworks.topology_builder import crawl_opcua
+
+    return await _with_adapter(mode, lambda s: crawl_opcua(s, **kwargs))
+
+
+@pytest.mark.anyio
+async def test_crawl_opcua_finds_tags_at_any_depth():
+    nodes = await _crawl_opcua()
+    assert "Objects/Plant/Intake/Pump01/FlowRate" in nodes
+
+
+@pytest.mark.anyio
+async def test_crawl_opcua_lists_only_variables():
+    """Not folders (empty or unreadable), methods, or the standard Server object."""
+    nodes = await _crawl_opcua()
+    assert {n for n in nodes if not n.startswith(("Objects/Paged", "Objects/Cut"))} == {
+        "Objects/Plant/Intake/Pump01/FlowRate"
+    }
+
+
+@pytest.mark.anyio
+async def test_crawl_opcua_visits_a_node_once():
+    """Intake links back to Plant. Without a check this never ends."""
+    nodes = await _crawl_opcua()
+    assert len(nodes) == len(set(nodes))
+
+
+@pytest.mark.anyio
+async def test_crawl_opcua_reads_every_page():
+    nodes = await _crawl_opcua()
+    assert [n for n in nodes if "Paged" in n] == [
+        f"Objects/Paged/T{i}" for i in range(5)
+    ]
+
+
+@pytest.mark.anyio
+async def test_crawl_opcua_names_what_is_missing():
+    nodes = await _crawl_opcua()
+    assert "Objects/Cut/T0" in nodes
+    assert len(nodes.problems) == 2
+    problems = "\n".join(nodes.problems)
+    assert "Objects/Cut" in problems
+    assert "Objects/Gone" in problems and "TAG_NOT_FOUND" in problems
+
+
+@pytest.mark.anyio
+async def test_a_complete_crawl_has_no_problems():
+    nodes = await _crawl_opcua(root_node="ns=2;s=Plant")
+    assert nodes == ["Intake/Pump01/FlowRate"]
+    assert nodes.problems == []
+    # A plain list to callers that don't know about problems.
+    assert isinstance(nodes, list)
+
+
+@pytest.mark.anyio
+async def test_crawl_opcua_depth_still_limits_the_crawl():
+    shallow = await _crawl_opcua(root_node="ns=2;s=Plant", depth=2)
+    assert shallow == []
+    assert await _crawl_opcua(root_node="ns=2;s=Plant", depth=3) == [
+        "Intake/Pump01/FlowRate"
+    ]
+
+
+@pytest.mark.anyio
+async def test_crawl_opcua_stops_at_the_node_cap(monkeypatch):
+    from fieldworks.topology_builder import discovery
+
+    monkeypatch.setattr(discovery, "MAX_NODES", 8, raising=False)
+    nodes = await _crawl_opcua()
+    assert any("stopped after" in p for p in nodes.problems)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("mode", ["disconnected", "lost"])
+async def test_crawl_opcua_raises_when_the_connection_is_gone(mode):
+    from fieldworks.topology_builder import CrawlError
+
+    with pytest.raises(CrawlError, match="CONNECTION_ERROR"):
+        await _crawl_opcua(mode)
+
+
+@pytest.mark.anyio
+async def test_crawl_opcua_raises_when_the_root_cannot_be_read():
+    from fieldworks.topology_builder import CrawlError
+
+    with pytest.raises(CrawlError, match="TAG_NOT_FOUND"):
+        await _crawl_opcua(root_node="ns=2;s=Gone")
+
+
+@pytest.mark.anyio
+async def test_crawl_mqtt_raises_on_an_error():
+    """It used to return ["error"], as if that were a topic."""
+    from fieldworks.topology_builder import CrawlError, crawl_mqtt
+
+    with pytest.raises(CrawlError, match="CONNECTION_ERROR"):
+        await _with_adapter("disconnected", crawl_mqtt)
 
 
 @pytest.mark.anyio

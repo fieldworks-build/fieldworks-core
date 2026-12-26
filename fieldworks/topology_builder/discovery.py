@@ -25,6 +25,20 @@ if TYPE_CHECKING:
     from mcp import ClientSession
 
 
+class CrawlError(RuntimeError):
+    """The crawl failed, so there is no list of paths to rely on."""
+
+
+class CrawlPaths(list[str]):
+    """The paths a crawl found. `problems` says what it couldn't read, one
+    line per folder; empty means the crawl is complete.
+    """
+
+    def __init__(self, paths=(), problems=()):
+        super().__init__(paths)
+        self.problems: list[str] = list(problems)
+
+
 def _payload(result: Any) -> Any:
     """Extract the JSON payload from a CallToolResult, preferring structured_content."""
     if result.structured_content is not None:
@@ -90,7 +104,7 @@ async def crawl_opcua(
     # adapter test fixture, which didn't model this envelope and masked the mismatch.
     tree = payload.get("tree", {})
 
-    paths: list[str] = []
+    paths = CrawlPaths()
     _flatten_node_tree(tree, "", paths)
     return paths
 
