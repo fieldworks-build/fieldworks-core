@@ -3,7 +3,7 @@
 Core components for the Fieldworks industrial AI framework.
 
 - `fieldworks.topology` — load and validate `topology.yaml` (plant model schema, Part II)
-- `fieldworks.agents` — `build_specialist_prompt()`, `build_specialists()`, `build_orchestrator_system()`; `fieldworks.agents.verdict` holds the FINDINGS/SUMMARY output contract (spec Part III, Verdict Blocks) — the templates the prompts embed and `parse()`, the one parser for them
+- `fieldworks.agents` — `build_specialist_prompt()`, `build_specialists()`, `build_orchestrator_system()`; `specialist_question()` adds to the operator's question which area and units are this Specialist's part: send it instead of the bare question. `fieldworks.agents.verdict` holds the FINDINGS/SUMMARY output contract (spec Part III, Verdict Blocks) — the templates the prompts embed and `parse()`, the one parser for them. Its `units` lists the affected units of a finding
 - `fieldworks.aggregator` — load and validate `aggregator.json` (connection model, Part II)
 - `fieldworks.memory` — `GraphClient`/`AnalyticalClient`/`SpecialistMemory` (LadybugDB graph + DuckDB analytical + file-based specialist memory) and `KnowledgeClient` (DuckDB+VSS document retrieval/RAG over facility docs) — requires the `memory`/`knowledge` extras, see below. `GraphClient.seed_discovered_topology()` commits a discovery all or nothing: it matches each unit to the graph's by tag, then by ID or name, refuses an unclear match, and returns what changed in `units` and what it couldn't link in `problems`. `dry_run=True` returns the same without writing. `record_incident()`, `record_observation()` and `get_equipment_history()` take a unit's ID or name, and raise `UnknownUnitError` if the graph has no such unit or the name fits several
 - `fieldworks.topology_builder` — MQTT/OPC-UA discovery and topology inference (`crawl_mqtt`, `crawl_opcua`, `infer_topology`). A crawl that fails raises `CrawlError`; `crawl_opcua`'s result lists what it couldn't read in `problems`, empty when complete. That needs opcua-mcp 1.1.2 or later: older ones cut folders over 500 tags without saying so, and 1.2.0 reads folders over 1000 tags in full
@@ -107,6 +107,7 @@ from fieldworks.agents.verdict import parse, most_severe_status
 v = parse(response_text)              # last complete FINDINGS/SUMMARY block, or None
 v["status"], v["status_note"]         # always one of STATUSES; a qualifier after it, or None
 v["confidence"], v["points"]          # points: top-level bullets only
+v["units"]                            # affected units, as written; [] = none, None = it doesn't say
 parse(text_so_far, final=False)       # while streaming: only once a complete line closes the block
 most_severe_status(["Normal", "Fault Detected"])   # unknown statuses rank ≥ "Anomaly Detected"
 ```

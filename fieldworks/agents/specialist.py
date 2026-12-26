@@ -123,6 +123,27 @@ def build_specialist_prompt(
     return "\n".join(lines)
 
 
+def specialist_question(question: str, area_id: str, topology: TopologyConfig) -> str:
+    """The operator's question, followed by this Specialist's part of it. Send
+    it to a Specialist instead of the bare question.
+
+    A question about one unit goes to every Specialist a host dispatches. Asked
+    about a unit it doesn't cover, one reported a fault for that alone, or
+    answered without reading its own equipment and missed a fault there (#70).
+    The same rule in the system prompt didn't hold; next to the question it did.
+    """
+    area = topology.get_process_area(area_id)
+    units = ", ".join(i.name for i in topology.instances_in_area(area_id))
+    if not units:
+        return question
+    return f"""{question}
+
+This question goes to every Specialist. Your part of the answer is {area.name}: read
+the current values of {units}, and report their condition. Other Specialists cover any
+other unit. Your Status is about {units} only: Normal if their own readings are normal,
+whatever happens elsewhere."""
+
+
 def build_specialists(topology: TopologyConfig) -> list[dict]:
     """Return one specialist config dict per process area.
 

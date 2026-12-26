@@ -1,6 +1,6 @@
 # Plan: A specialist reports on its own area, and says which units are affected
 
-Issue: #70 · Status: accepted · Accepted: 2026-12-26
+Issue: #70 · Status: done · Accepted: 2026-12-26
 
 ## Intent
 A specialist's status should describe the equipment it covers, whatever the question is about, and
@@ -93,3 +93,11 @@ it covers" (Part III). The second part is new to it.
 - `scripts/verify.sh` ends with `VERIFY OK`.
 
 ## Changes during build
+- The template reads `Affected units: none | names, separated by commas`, without brackets, because
+  models copied them. `parse()` still accepts brackets, bold and a remark in parentheses.
+- A Normal verdict gets `[]` even when the line is missing. A SUMMARY gets `None`.
+- An area without units gets the bare question.
+- Repeated runs on the real functions, 15 cases, 10 runs each: status right in 150, affected units
+  in 149. The miss came from waterworks-ai's own request for a missing block, which doesn't ask for
+  the line. All 30 narrow questions were answered. The tank fault in another area was reported in
+  10 of 10.
