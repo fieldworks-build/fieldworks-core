@@ -36,12 +36,14 @@ from .specialist import (
     build_specialist_prompt,
     build_specialists,
     build_orchestrator_system,
+    specialist_question,
 )
 
 __all__ = [
     "build_specialist_prompt",
     "build_specialists",
     "build_orchestrator_system",
+    "specialist_question",
     "cache_system",
     "cache_tools",
     "DEADBAND_TOOLS",

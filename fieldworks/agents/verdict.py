@@ -26,6 +26,7 @@ STATUSES: tuple[str, ...] = ("Normal", "Anomaly Detected", "Fault Detected")
 FINDINGS_BLOCK = """FINDINGS:
 Status: Normal | Anomaly Detected | Fault Detected
 Confidence: 0.0–1.0
+Affected units: none | names, separated by commas
 Key observations:
 - [bullet points]"""
 
@@ -39,6 +40,8 @@ FINDINGS_INSTRUCTION = f"""── Output format ──────────�
 Write your analysis first. The block below is a short closing summary, not
 the analysis:
 Status is exactly one of the three values, with nothing after it.
+Affected units names the units that the anomaly or fault is on, not units that
+are healthy or only feel its effects. It is "none" if Status is Normal.
 Key observations are 3–5 one-line bullets, with no sub-bullets.
 
 End your response with this block exactly:
@@ -88,6 +91,10 @@ class Verdict(TypedDict):
     an earlier fault episode)" → "recovered from an earlier fault episode"),
     or None."""
     confidence: float | None
+    units: list[str] | None
+    """The units the status is about, as the model wrote them, so match them
+    against the topology. Empty if none are affected, which a Normal verdict
+    always means. None if a FINDINGS block doesn't say, and for a SUMMARY."""
     overview: str | None
     points: list[str]
     """Top-level bullets only. Wrapped text indented under a bullet joins it;
@@ -128,6 +135,7 @@ def _label(name: str) -> str:
 _HEADER = re.compile(rf"^[ \t]*{_B}(FINDINGS|SUMMARY){_B}:{_B}[ \t]*$", re.I | re.M)
 _STATUS = re.compile(_label("Status") + r"(.+)$", re.I | re.M)
 _CONFIDENCE = re.compile(_label("Confidence") + r"([0-9]*\.?[0-9]+)", re.I | re.M)
+_UNITS = re.compile(_label("Affected units") + r"(.*)$", re.I | re.M)
 _OVERVIEW = re.compile(_label("Overview") + r"(.+)$", re.I | re.M)
 _POINTS = re.compile(_label(r"Key (?:points|observations)") + r"$", re.I | re.M)
 _BULLET = re.compile(r"^[ \t]*[-*•][ \t]+(.+)$")
@@ -150,6 +158,14 @@ def _status(raw: str) -> tuple[str, str | None] | None:
     canonical = next(s for s in STATUSES if s.lower() == m.group(1).lower())
     note = m.group(2).strip(_NOTE_EDGES)
     return canonical, note or None
+
+
+def _units(raw: str) -> list[str]:
+    """The names in an Affected units line, without markdown, the template's
+    brackets or a remark in parentheses."""
+    plain = re.sub(r"\([^)]*\)|[*`\[\]]", "", raw)
+    names = (name.strip(" \t.") for name in re.split(r"[,;]", plain))
+    return list(dict.fromkeys(n for n in names if n and n.lower() != "none"))
 
 
 def parse(text: str, final: bool = True) -> Verdict | None:
@@ -219,6 +235,8 @@ def _parse_block(text: str, header: re.Match, final: bool) -> Verdict | None:
             fields["status"] = m.group(1)
         elif m := _CONFIDENCE.match(line):
             fields["confidence"] = m.group(1)
+        elif kind == "findings" and (m := _UNITS.match(line)):
+            fields["units"] = m.group(1)
         elif m := _OVERVIEW.match(line):
             fields["overview"] = m.group(1).strip().strip("*").strip()
         elif _POINTS.match(line):
@@ -238,6 +256,10 @@ def _parse_block(text: str, header: re.Match, final: bool) -> Verdict | None:
     if kind == "summary" and "overview" not in fields:
         return None
 
+    units = _units(fields["units"]) if "units" in fields else None
+    if kind == "findings" and status[0] == "Normal":
+        units = []
+
     start = header.start()
     end = header.end() + sum(len(line) + 1 for line in lines[:consumed])
     end = min(end, len(text))
@@ -246,6 +268,7 @@ def _parse_block(text: str, header: re.Match, final: bool) -> Verdict | None:
         "status": status[0],
         "status_note": status[1],
         "confidence": float(fields["confidence"]) if "confidence" in fields else None,
+        "units": units,
         "overview": fields.get("overview"),
         "points": points,
         "block": text[start:end].rstrip("\n"),
