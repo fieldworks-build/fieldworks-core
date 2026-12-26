@@ -1,7 +1,7 @@
 """Minimal fake MCP stdio adapter for exercising fieldworks.adapters.conformance
 without a real Rust adapter binary or a live broker.
 
-Usage: python fake_adapter.py <conformant|broken|timeout|empty|malformed>
+Usage: python fake_adapter.py <conformant|broken|timeout|empty|malformed|disconnected|lost>
 
 conformant implements the nine-tool contract correctly. broken deliberately
 violates it in a few ways (missing tool, no tool annotations, wrong error
@@ -10,6 +10,9 @@ actually catches regressions instead of always passing. empty carries no
 tags at all, like an empty test broker. malformed gets the known-tag data
 wrong: descriptors missing fields, a bad VQT, unordered history, an empty
 scan, a bare tree, and an out-of-range write that goes through.
+
+Crawl modes: disconnected answers every tool with CONNECTION_ERROR, and
+lost does so from the third browse on.
 """
 
 import asyncio
@@ -74,6 +77,76 @@ def _error(code: str, tag_id) -> types.CallToolResult:
     )
 
 
+OBJECTS = "ns=0;i=85"
+
+
+def _node(node_id: str, name: str, node_class: str = "Object") -> dict:
+    return {
+        "node_id": node_id,
+        "browse_name": name,
+        "display_name": name,
+        "node_class": node_class,
+    }
+
+
+def _tags(folder: str, first: int, last: int) -> list:
+    return [
+        _node(f"ns=2;s={folder}.{i}", f"T{i}", "Variable") for i in range(first, last)
+    ]
+
+
+# opcua-mcp's browse, one level at a time: node -> children.
+_ADDRESS_SPACE = {
+    OBJECTS: [
+        _node("i=2253", "Server"),
+        _node("ns=2;s=Plant", "Plant"),
+        _node("ns=2;s=Paged", "Paged"),
+        _node("ns=2;s=Cut", "Cut"),
+        _node("ns=2;s=Gone", "Gone"),
+        _node("ns=2;s=Denied", "Denied"),
+        _node("ns=2;s=Empty", "Empty"),
+    ],
+    "i=2253": [_node("i=2254", "ServerArray", "Variable")],
+    "ns=2;s=Plant": [_node("ns=2;s=Intake", "Intake")],
+    # Links back to its parent, as OPC-UA allows.
+    "ns=2;s=Intake": [
+        _node("ns=2;s=Pump01", "Pump01"),
+        _node("ns=2;s=Plant", "Plant"),
+    ],
+    "ns=2;s=Pump01": [
+        _node("ns=2;s=Pump01.FlowRate", "FlowRate", "Variable"),
+        _node("ns=2;s=Pump01.Start", "Start", "Method"),
+        _node("ns=2;s=Pump01.Motor", "Motor", "Variable"),
+    ],
+    # A structured tag: its members are variables under a variable.
+    "ns=2;s=Pump01.Motor": [_node("ns=2;s=Pump01.Motor.Speed", "Speed", "Variable")],
+    "ns=2;s=Paged": _tags("Paged", 0, 5),
+    "ns=2;s=Cut": _tags("Cut", 0, 2),
+    "ns=2;s=Empty": [],
+}
+_browses = 0
+
+
+def _browse(arguments: dict) -> types.CallToolResult:
+    node = arguments.get("node_id", OBJECTS)
+    if node == "ns=2;s=Gone":
+        return _error("TAG_NOT_FOUND", node)
+    # What opcua-mcp gives for BadUserAccessDenied: the same code as for a
+    # lost connection.
+    if node == "ns=2;s=Denied":
+        return _error("CONNECTION_ERROR", node)
+    children = _ADDRESS_SPACE.get(node, [])
+    # Cut has more tags, but this adapter can't return them.
+    if node == "ns=2;s=Cut":
+        return _result({"entries": children, "truncated": True})
+    offset = arguments.get("offset", 0)
+    end = offset + 2 if node == "ns=2;s=Paged" else len(children)
+    page = {"entries": children[offset:end], "truncated": end < len(children)}
+    if page["truncated"]:
+        page["next_offset"] = end
+    return _result(page)
+
+
 # Deliberately drops write_tag to trip the tool-discovery check.
 _BROKEN_TOOLS = [t for t in _CONFORMANT_TOOLS if t != "write_tag"]
 
@@ -115,6 +188,13 @@ async def _call_tool(ctx, params: types.CallToolRequestParams) -> types.CallTool
     name = params.name
     arguments = params.arguments or {}
     tag_id = arguments.get("tag_id")
+
+    global _browses
+    _browses += name == "browse"
+    if MODE == "disconnected" or (MODE == "lost" and _browses > 2):
+        return _error("CONNECTION_ERROR", None)
+    if name == "browse":
+        return _browse(arguments)
 
     # The known-tag surface. Unknown tags fall through to the original
     # error-path behavior below.
