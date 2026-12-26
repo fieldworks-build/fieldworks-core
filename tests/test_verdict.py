@@ -365,3 +365,60 @@ def test_follow_up_instruction_is_exported_and_holds_no_block():
     assert verdict.parse(verdict.FOLLOW_UP_INSTRUCTION) is None
     # No template to copy out by reflex.
     assert "Status:" not in verdict.FOLLOW_UP_INSTRUCTION
+
+
+# ── Affected units (#70) ──────────────────────────────────────────────────────
+
+
+def _with_units(line, status="Fault Detected"):
+    return (
+        f"FINDINGS:\nStatus: {status}\nConfidence: 0.9\n{line}"
+        "Key observations:\n- Lamp intensity is 8%.\n"
+    )
+
+
+@pytest.mark.parametrize(
+    "line, units",
+    [
+        ("Affected units: UV_01\n", ["UV_01"]),
+        ("Affected units: UV_01, UV_02\n", ["UV_01", "UV_02"]),
+        ("**Affected units:** **UV_01**, `UV_02`\n", ["UV_01", "UV_02"]),
+        ("affected units: [UV_01]\n", ["UV_01"]),
+        (
+            "Affected units: UV_01 (lamp failure, urgent); Pump 2.\n",
+            ["UV_01", "Pump 2"],
+        ),
+        ("Affected units: UV_01, UV_01\n", ["UV_01"]),
+        ("Affected units: none\n", []),
+        ("Affected units: None.\n", []),
+        ("Affected units:\n", []),
+        ("", None),
+    ],
+)
+def test_affected_units(line, units):
+    v = verdict.parse(_with_units(line))
+    assert v["units"] == units
+    assert v["points"] == ["Lamp intensity is 8%."]
+
+
+@pytest.mark.parametrize("line", ["Affected units: UV_01, UV_02\n", ""])
+def test_a_normal_verdict_has_no_affected_units(line):
+    assert verdict.parse(_with_units(line, "Normal"))["units"] == []
+
+
+def test_a_summary_has_no_units():
+    assert verdict.parse(SUMMARY)["units"] is None
+
+
+def test_a_streamed_units_line_is_part_of_the_block():
+    text = _with_units("Affected units: UV_01\n")
+    cut = text.index("UV_01") + 2  # "Affected units: UV"
+    assert verdict.parse(text[:cut], final=False) is None
+    assert verdict.parse(text + "\n", final=False)["units"] == ["UV_01"]
+
+
+def test_the_findings_template_asks_for_the_affected_units():
+    assert "\nAffected units: " in verdict.FINDINGS_BLOCK
+    assert "Affected units" not in verdict.SUMMARY_BLOCK
+    text = " ".join(verdict.FINDINGS_INSTRUCTION.split())
+    assert "Affected units" in text and "not units that are healthy" in text
