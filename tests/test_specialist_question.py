@@ -21,6 +21,15 @@ def test_the_note_names_the_area_and_all_its_units_and_no_other(wtp_topology):
             assert (unit.name in note) == (unit.process_area_id == area.id)
 
 
+def test_a_cause_elsewhere_does_not_make_an_abnormal_reading_normal(wtp_topology):
+    area = wtp_topology.process_areas[0]
+    asked = specialist_question(QUESTION, area.id, wtp_topology)
+    assert asked.replace("\n", " ").endswith(
+        "A reading outside its normal range is not Normal, even if the cause is"
+        " elsewhere."
+    )
+
+
 def test_an_area_without_units_gets_the_bare_question(wtp_topology):
     area = wtp_topology.process_areas[0]
     wtp_topology = wtp_topology.model_copy(
