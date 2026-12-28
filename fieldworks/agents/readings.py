@@ -127,11 +127,18 @@ class LiveSignals:
 
         Put it right after the tool results, and in any call that asks the
         model for a missing FINDINGS block, since that call sees no readings.
+
+        It ends by asking for the silent units in Affected units. Without that,
+        a silent unit beside a live fault was left out, or the fault was rated
+        down to Anomaly Detected (#73). The same rule in the system prompt
+        helped less, and also listed units with a single old signal.
         """
         silent = self.silent_units()
+        silent_here = []
         lines = []
         for unit in self._topology.instances_in_area(area_id):
             if unit.id in silent:
+                silent_here.append(unit.name)
                 lines.append(
                     f"- {unit.name}: no live reading at all. Its present state is "
                     "unknown. On its own it is Status: Anomaly Detected, "
@@ -156,6 +163,12 @@ class LiveSignals:
                 )
         if not lines:
             return ""
+        if silent_here:
+            lines.append(
+                f"Name {', '.join(silent_here)} in Affected units, whatever else "
+                "you find. A live fault on another unit still makes your Status "
+                "Fault Detected: then name that unit too."
+            )
         return "Checked against your readings:\n" + "\n".join(lines)
 
     def orchestrator_note(self) -> str:

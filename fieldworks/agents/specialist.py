@@ -131,6 +131,8 @@ def specialist_question(question: str, area_id: str, topology: TopologyConfig) -
     about a unit it doesn't cover, one reported a fault for that alone, or
     answered without reading its own equipment and missed a fault there (#70).
     The same rule in the system prompt didn't hold; next to the question it did.
+    The last sentence is for a unit that suffers from a fault in another area:
+    a nearly empty tank was called Normal because its supply had failed (#73).
     """
     area = topology.get_process_area(area_id)
     units = ", ".join(i.name for i in topology.instances_in_area(area_id))
@@ -141,7 +143,8 @@ def specialist_question(question: str, area_id: str, topology: TopologyConfig) -
 This question goes to every Specialist. Your part of the answer is {area.name}: read
 the current values of {units}, and report their condition. Other Specialists cover any
 other unit. Your Status is about {units} only: Normal if their own readings are normal,
-whatever happens elsewhere."""
+whatever happens elsewhere. A reading outside its normal range is not Normal, even if
+the cause is elsewhere."""
 
 
 def build_specialists(topology: TopologyConfig) -> list[dict]:

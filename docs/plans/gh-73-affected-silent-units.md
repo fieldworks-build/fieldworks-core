@@ -1,6 +1,6 @@
 # Plan: List silent units, and units affected from elsewhere, in Affected units
 
-Issue: #73 · Status: accepted · Accepted: 2026-12-28
+Issue: #73 · Status: done · Accepted: 2026-12-28
 
 ## Intent
 Spec v0.9 counts every unit that isn't Normal as affected, including one with no live reading and one
@@ -98,3 +98,13 @@ made-up readings. "Right" means the status and the exact list of units.
 - `scripts/verify.sh` ends with `VERIFY OK`.
 
 ## Changes during build
+- The readings note says "then name that unit too", not "then name both": more than one unit can be
+  silent.
+- **Model runs with the real functions: 9 or 10 of 10 right in all 17 cases with that limit.** The
+  Intake case went from 0 to 10 of 10, and a cause in another area from 7 to 9. One old signal beside
+  a live fault was right in 23 of 30, against 25 of 30 without the fix.
+- **A small side effect.** A silent unit whose old values look like a fault, with no live fault
+  anywhere, was called `Fault Detected` in 3 of 50 runs, against 0 of 30 without the fix. A clause
+  saying that old values never do that gave 2 of 50, so it was left out.
+- **Decision 3: the five words stay.** Without them, that same case was right in 25 of 30, and no case
+  got better.
