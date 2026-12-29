@@ -36,6 +36,11 @@ Overview: [one or two plain-language sentences]
 Key points:
 - [bullet points — omit the list entirely if there is nothing notable]"""
 
+# "Only feel its effects" is looser than the spec, which counts any unit whose
+# own readings are abnormal. Test before rewording it: the spec's definition here
+# made models list units with one old signal, and dropping the phrase made more
+# of them call a silent unit a fault (#73). The notes beside the question and the
+# readings carry the rule instead.
 FINDINGS_INSTRUCTION = f"""── Output format ──────────────────────────────────────────────────────────────
 Write your analysis first. The block below is a short closing summary, not
 the analysis:

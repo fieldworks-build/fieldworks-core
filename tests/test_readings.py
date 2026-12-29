@@ -82,6 +82,27 @@ def test_an_old_signal_of_a_live_unit_is_named_to_its_specialist_only(signals):
     assert signals.orchestrator_note() == ""
 
 
+def test_the_note_asks_for_silent_units_as_affected_units(signals):
+    # gh-73: beside a live fault, a silent unit was left out, or the fault was
+    # rated down to the silent unit's Anomaly Detected.
+    signals.see(_scan(live=[P2 + "Vibration"], old=[P1 + "Vibration", HS + "Flow"]))
+    signals.see(_scan(old=[HS + "Vibration"]))
+    last = signals.specialist_note("intake").splitlines()[-1]
+    assert last.startswith("Name Raw Water Pump 1 in Affected units")
+    assert "live fault on another unit still makes your Status Fault Detected" in last
+
+
+def test_the_note_names_every_silent_unit_as_affected(signals):
+    signals.see(_scan(old=[P1 + "Vibration", P2 + "Vibration"]))
+    last = signals.specialist_note("intake").splitlines()[-1]
+    assert last.startswith("Name Raw Water Pump 1, Raw Water Pump 2 in Affected units")
+
+
+def test_one_old_signal_does_not_make_a_unit_affected(signals):
+    signals.see(_scan(live=[P1 + "MotorCurrent"], old=[P1 + "DischargePressure"]))
+    assert "Affected units" not in signals.specialist_note("intake")
+
+
 def test_a_specialist_note_covers_its_own_area(signals):
     signals.see(_scan(old=[HS + "Vibration"]))
     assert signals.specialist_note("intake") == ""
