@@ -422,3 +422,94 @@ def test_the_findings_template_asks_for_the_affected_units():
     assert "Affected units" not in verdict.SUMMARY_BLOCK
     text = " ".join(verdict.FINDINGS_INSTRUCTION.split())
     assert "Affected units" in text and "not units that are healthy" in text
+
+
+# ── Markdown headings and blank lines (#74) ───────────────────────────────────
+# 9 of 1,091 answers from Haiku 4.5 held a complete block that parse() refused.
+
+FIELDS = (
+    "Status: Fault Detected\n"
+    "Confidence: 0.95\n"
+    "Affected units: UV_02\n"
+    "Key observations:\n"
+    "- Intensity 2%\n"
+    "- UV_01 is healthy"
+)
+SPACED = FIELDS.replace("\nC", "\n\nC").replace("\nA", "\n\nA").replace("\nK", "\n\nK")
+BOLD_SPACED = (
+    "**Status: Fault Detected**\n\n"
+    "**Confidence: 0.95**\n\n"
+    "**Affected units: UV_02**\n\n"
+    "**Key observations:**\n"
+    "- Intensity 2%\n"
+    "- UV_01 is healthy"
+)
+
+
+@pytest.mark.parametrize(
+    "block",
+    [
+        "## FINDINGS:\n" + FIELDS,
+        "### **Findings:**\n" + FIELDS,
+        "FINDINGS:\n\n" + FIELDS,
+        "**FINDINGS:**\n\n" + SPACED,
+        "## FINDINGS:\n" + BOLD_SPACED,
+    ],
+    ids=["heading", "bold-heading", "blank-after-header", "spaced", "all-of-it"],
+)
+def test_a_complete_block_parses_however_it_is_spaced(block):
+    plain = verdict.parse("FINDINGS:\n" + FIELDS)
+    v = verdict.parse(f"The lamp has failed.\n\n{block}\n\nReplace it.")
+    assert v is not None
+    assert {**v, "block": ""} == {**plain, "block": ""}
+    assert v["block"] == block
+
+
+def test_a_summary_under_a_heading_leaves_the_rest_of_the_answer():
+    block = "## SUMMARY:\n\nStatus: Normal\n\nOverview: All quiet."
+    v = verdict.parse(block + "\n\n## Intake\nConfidence: 0.9 in both pumps.")
+    assert v is not None and v["block"] == block
+    assert v["overview"] == "All quiet." and v["confidence"] is None
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "## FINDINGS:\nThe pump is fine.\n\nStatus: Normal\nConfidence: 0.9",
+        "FINDINGS:\n\n\nStatus: Normal\nConfidence: 0.9",  # two blank lines
+        "FINDINGS:\n\nThe pump is fine.\nStatus: Normal\nConfidence: 0.9",
+        "#FINDINGS:\nStatus: Normal\nConfidence: 0.9",  # a tag, not a heading
+    ],
+)
+def test_what_still_is_not_a_block(text):
+    assert verdict.parse(text) is None
+
+
+@pytest.mark.parametrize(
+    "after",
+    [
+        "Status: Fault Detected",  # a field the block already has
+        "Confidence: 0.2 for the pump alone",
+        "Overview: a SUMMARY field",
+    ],
+)
+def test_a_blank_line_ends_a_block_that_has_the_next_field(after):
+    block = "FINDINGS:\nStatus: Normal\nConfidence: 0.9"
+    v = verdict.parse(f"{block}\n\n{after}")
+    assert v["block"] == block
+    assert (v["status"], v["confidence"]) == ("Normal", 0.9)
+
+
+def test_a_summary_does_not_take_a_findings_field_after_a_blank_line():
+    block = "SUMMARY:\nStatus: Normal\nOverview: All quiet."
+    v = verdict.parse(f"{block}\n\nConfidence: 0.9")
+    assert v["block"] == block and v["confidence"] is None
+
+
+@pytest.mark.parametrize("fields", [SPACED, BOLD_SPACED])
+def test_a_spaced_block_is_not_reported_while_it_streams(fields):
+    block = "## FINDINGS:\n\n" + fields + "\n"
+    for cut in range(len(block) + 1):
+        assert verdict.parse(block[:cut], final=False) is None, repr(block[:cut])
+    v = verdict.parse(block + "\nM", final=False)
+    assert v is not None and v["points"] == ["Intensity 2%", "UV_01 is healthy"]

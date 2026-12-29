@@ -129,7 +129,8 @@ def most_severe_status(statuses: Iterable[str]) -> str:
 
 
 # Labels as models actually write them: optionally bolded ("**Status:**"),
-# any case, with a stray blank line before the bullet list.
+# any case, the header perhaps a markdown heading, and a stray blank line
+# before a field or the bullet list.
 _B = r"\**"  # optional markdown bold around a label
 
 
@@ -137,13 +138,21 @@ def _label(name: str) -> str:
     return rf"^[ \t]*{_B}{name}{_B}:{_B}[ \t]*"
 
 
-_HEADER = re.compile(rf"^[ \t]*{_B}(FINDINGS|SUMMARY){_B}:{_B}[ \t]*$", re.I | re.M)
+_HEADING = r"(?:#{1,6}[ \t]+)?"
+_HEADER = re.compile(
+    rf"^[ \t]*{_HEADING}{_B}(FINDINGS|SUMMARY){_B}:{_B}[ \t]*$", re.I | re.M
+)
 _STATUS = re.compile(_label("Status") + r"(.+)$", re.I | re.M)
 _CONFIDENCE = re.compile(_label("Confidence") + r"([0-9]*\.?[0-9]+)", re.I | re.M)
 _UNITS = re.compile(_label("Affected units") + r"(.*)$", re.I | re.M)
 _OVERVIEW = re.compile(_label("Overview") + r"(.+)$", re.I | re.M)
 _POINTS = re.compile(_label(r"Key (?:points|observations)") + r"$", re.I | re.M)
 _BULLET = re.compile(r"^[ \t]*[-*•][ \t]+(.+)$")
+# The fields that may follow a blank line, per kind of block.
+_OWN_FIELDS = {
+    "findings": {"status": _STATUS, "confidence": _CONFIDENCE, "units": _UNITS},
+    "summary": {"status": _STATUS, "overview": _OVERVIEW},
+}
 
 
 _STATUS_VALUE = re.compile(
@@ -208,12 +217,20 @@ def _parse_block(text: str, header: re.Match, final: bool) -> Verdict | None:
     closed = False
     for i, line in enumerate(lines):
         if not line.strip():
-            # One blank line may sit between the fields and the bullet list.
+            # One blank line may sit before the bullet list, and before a field
+            # that the block doesn't have yet (#74).
             before_list = not points and not in_points
             if before_list and i + 1 == len(lines) and not final:
                 break  # the line that decides hasn't arrived yet
             nxt = lines[i + 1] if i + 1 < len(lines) else ""
-            if before_list and _POINTS.match(nxt):
+            if before_list and (
+                _POINTS.match(nxt)
+                or any(
+                    field.match(nxt)
+                    for name, field in _OWN_FIELDS[kind].items()
+                    if name not in fields
+                )
+            ):
                 consumed = i + 1
                 continue
             closed = True
